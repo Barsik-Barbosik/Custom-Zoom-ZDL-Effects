@@ -48,6 +48,9 @@
 #include "drumbox_params.h"
 #include "drumbox_patterns.h"
 #include "drumbox_kits.h"
+#ifdef CP_FIELD
+#include "cpuprobe.h"      /* load meter, probe builds only */
+#endif
 
 #ifndef DB_AUDIO_FUNC
 #define DB_AUDIO_FUNC Fx_SFX_DrumBox
@@ -313,6 +316,9 @@ typedef struct DBState {
     /* follow: both Len on Skip; driven (db_drv's copy: no address load);
      * synced: the Tempo word as last seen, calls since it changed */
     uint32_t fSkip, fDrv, fWord, fAge;
+#endif
+#ifdef CP_FIELD
+    CpMeter cp;                 /* load meter (cpuprobe.h), probe builds only */
 #endif
 } DBState;
 
@@ -1445,6 +1451,9 @@ void DB_AUDIO_FUNC(unsigned int *ctx)
     }
 #ifdef DB_PROBE
     if (pm) db_pm_cost(pm, TSCL - t0);
+#endif
+#ifdef CP_FIELD
+    cp_end(&st->cp, TSCL - t0); /* playing calls (the early returns: stopped / waiting) */
 #endif
 }
 

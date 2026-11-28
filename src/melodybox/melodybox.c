@@ -41,7 +41,8 @@
  * back) is refused: the grids and TEMPO / LENGTH / GRID go back to the last
  * saved ones, the knobs jump there and knobs 1-3 are named "Can't" "save:" "FULL!"
  * for MB_FULL calls. A SOUND change is written straight into SndBank's part. Loads:
- * the chain is polled every MB_POLL calls; a change counts once two polls
+ * the chain is polled every MB_POLL calls (MB_POLLF until loaded and
+ * settled; the info blocks a call earlier); a change counts once two polls
  * agree and the storage rows equal their records (after a patch change the
  * OS fills the rows late; Floppy markers are written only once loaded and
  * settled). Not loaded yet (a fresh state, back after a gap of MB_AWAY_CYC
@@ -127,6 +128,9 @@
 #include "notebus.h"
 #include "midibus.h"
 #include "fxinfo.h"
+#ifdef CP_FIELD
+#include "cpuprobe.h"                   /* load meter, probe builds only */
+#endif
 #include "melopack.h"
 #include <c6x.h>                        /* TSCL */
 #ifdef MB_SELFTEST
@@ -136,16 +140,17 @@
 #pragma CODE_SECTION(Fx_SFX_MeloBox, ".audio")
 
 #ifdef MB_SELFTEST
-#define MB_MAGIC  0x4D425444u           /* "MBTD": the self-test build's layout */
+#define MB_MAGIC  0x4D425445u           /* "MBTE": the self-test build's layout */
 #define MB_TUNITS 1u                    /* self-test: packer units per call */
 #else
 #ifdef MB_FULLWHY
-#define MB_MAGIC  0x4D425857u           /* "MBXW": the FULL-reason test build's layout */
+#define MB_MAGIC  0x4D425858u           /* "MBXX": the FULL-reason test build's layout */
 #else
-#define MB_MAGIC  0x4D42584Au           /* "MBXJ"; new value on any state layout change */
+#define MB_MAGIC  0x4D42584Bu           /* "MBXK"; new value on any state layout change */
 #endif
 #endif
 #define MB_NKNOB  3u                    /* knobs showing items */
+#define MB_DCHK   7u                    /* calls between two descriptor checks, minus 1 */
 #define MB_MODE   0u                    /* knob 1 (0-based): MENU / TRK1 / TRK2 */
 #define MB_EDIT   1u                    /* knob 2: the step's value / MENU option */
 #define MB_SCRLL   2u                    /* knob 3: the scroll offset / MENU answer */
@@ -198,7 +203,8 @@
 #define MB_V_REL  0.97f                 /* note off: env *= MB_V_REL per call (~6 ms) */
 #define MB_V_LP   0.25f                 /* low-pass: lp += (saw - lp) MB_V_LP (~1.7 kHz) */
 #define MB_V_GAIN 0.06f                 /* at level 10 (x1): SndBank's PB part level (244 / 4096) */
-#define MB_POLL     256u                /* calls between storage polls (~46 ms) */
+#define MB_POLL     1024u               /* calls between storage polls (~186 ms) once loaded and settled */
+#define MB_POLLF    256u                /* ... before that (not loaded, settling): ~46 ms */
 #define MB_PK_WAIT  2048u               /* calls after the last edit before packing (~0.37 s) */
 #define MB_PK_CYC   1000u               /* packer TSCL cycles per call (at least one unit) */
 #define MB_PK_MAX   8u                  /* most packer units per call (also when TSCL is stopped) */
@@ -215,6 +221,13 @@ typedef struct {
     uint32_t bus;                       /* 1: the port is ours this call (mb_out_tick ran) */
     uint32_t magic0;
     uint32_t posts, postWait;           /* redraws left, calls until the next */
+    uint32_t nkey[2];                   /* knob names: what they show at the last build (nkey[0] bit 31: built) */
+    uint32_t nvi;                       /* descriptor check: the next item (0..23 name characters, 24 / 25 knob maxes) */
+    uint32_t nvt;                       /* descriptor check: calls until the next item */
+    uint32_t mxc[2];                    /* knob 2 / 3 maxes as written into the descriptor */
+    uint32_t fwc, fwx;                  /* zm_fw_ok() once (as zmenu): the result, its inverse (a mismatch: again) */
+    uint32_t npend;                     /* knob names still to build after a change (bit k: knob k; one per call) */
+    uint8_t nmc[MB_NKNOB][8];           /* knob names as written into the descriptor */
     uint32_t mode;                      /* 0 MENU, 1 TRK1, 2 TRK2 (3: jump to MENU's values) */
     uint32_t off, edit, k3;             /* scroll offset; knob 2 / knob 3 values as last seen */
     uint32_t opt, ov[MB_NOPT];          /* MENU option shown; values: tempo, length code, grid, sounds */
@@ -263,6 +276,12 @@ typedef struct {
     uint32_t pi, pgo;                   /* self-test: next pack vector, its job started */
     MpJob    job;                       /* self-test: the pack job */
 #endif
+#endif
+#ifdef CP_FIELD
+    CpMeter cp;
+#endif
+#ifdef MB_PARTS
+    CpMeter cpp[8];                     /* load probe: the call's parts (MB_PART) */
 #endif
     uint32_t magic1;
 } MbState;
@@ -656,8 +675,9 @@ static void mb_done(volatile MbState *st, const ZmFw *t, uint32_t me)
  * previous poll too and the heartbeat moved since: a stale block, whose
  * heartbeat may differ from a fresh state's copy, never counts at once).
  * Sound sources: the channels their channels items say they play ->
- * st->srcch; the first sounds item -> st->src, st->snm (none: src 0). A
- * list change while MENU shows a SOUND: knob 3 jumps to its value (its
+ * st->srcch, only from a source paired with MelodyBox (its FROM item = our
+ * slot; no FROM item: any sender); the first sounds item -> st->src,
+ * st->snm (none: src 0). A list change while MENU shows a SOUND: knob 3 jumps to its value (its
  * range changed) and the screen is redrawn. Storage: a DATA item of the
  * 9 knobs at the field widths (zm_s_wid) -> st->dpl (nothing kept: a
  * Floppy) or st->dkp (knob 1's NB_LOW bits and knob 2's low 16 - NB_LOW
@@ -665,44 +685,55 @@ static void mb_done(volatile MbState *st, const ZmFw *t, uint32_t me)
 MB_COLD(mb_slist)
 static void mb_slist(volatile MbState *st, uint32_t d3, uint32_t ns, uint32_t me)
 {
-    uint32_t s, a, p, w, hb, n = 0u, i, e, chg = 0u, ch = 0u, ok = 0u, dp = 0u, dk = 0u, pl, kp, d;
+    uint32_t dd = d3 - 12u * me, s, a, p, q, t, sn, w, hb, n = 0u, i, e, chg = 0u, ch = 0u, ok = 0u, dp = 0u, dk = 0u, pl, kp, d, bc, fr;
 #pragma UNROLL(1)
     for (s = 0u; s < ns && s < MB_NSLOT; s++) {
-        a = s == me ? 0u : fi_at_slot(d3, me, s);
-        hb = a ? ((const volatile FiHdr *)(uintptr_t)a)->hb : st->fihb[s];
+        a = s == me ? 0u : fi_at_slot(dd, 0u, s);  /* dd: slot 0's descriptor */
+        hb = a ? ((const FiHdr *)(uintptr_t)a)->hb : st->fihb[s];
         e = a && (st->fiok >> s & 1u) && hb != st->fihb[s];    /* live */
         ok |= (uint32_t)(a != 0u) << s;
         st->fihb[s] = hb;
         if (!e) continue;
-        p = fi_item(a, FI_CHANNELS);
-        if (p && (*(const volatile uint32_t *)(uintptr_t)p & 0xFFFF00u) == 0x40100u)    /* count 1, width 4 */
-            ch |= *(const volatile uint32_t *)(uintptr_t)(p + 4u);
-        p = fi_item(a, FI_DATA);
-        if (p && (*(const volatile uint32_t *)(uintptr_t)p & 0xFFFF00u) == 0x40900u) {  /* count 9, width 4 */
-            pl = 1u;
-            kp = 1u;
+        sn = 0u;                        /* item types seen: the first of each type counts */
+        bc = 0u;                        /* its channels */
+        fr = me;                        /* the sender it plays (no FROM item: any) */
 #pragma UNROLL(1)
-            for (i = 0u; i < 9u; i++) {
-                p += 4u;
-                d = *(const volatile uint32_t *)(uintptr_t)p ^ ((i + 1u) | (uint32_t)zm_s_wid[i] << 8);
-                if (d) pl = 0u;
-                if (d != (i == 0u ? NB_LOW << 16 : i == 1u ? (16u - NB_LOW) << 16 : 0u)) kp = 0u;
+        for (p = fi_first(a); p < a; p = q) {   /* one walk */
+            q = fi_next(p);
+            w = *(const uint32_t *)(uintptr_t)p;
+            t = w & 255u;
+            if (t == FI_END || q > a) break;
+            if (t < 8u && !(sn >> t & 1u)) {
+                sn |= 1u << t;
+                w &= 0xFFFFFFu;
+                if (w == FI_ITEM(FI_CHANNELS, 1u, 4u))
+                    bc = *(const uint32_t *)(uintptr_t)(p + 4u);
+                else if (w == FI_ITEM(FI_FROM, 1u, 4u))
+                    fr = *(const uint32_t *)(uintptr_t)(p + 4u);
+                else if (w == FI_ITEM(FI_DATA, 9u, 4u)) {
+                    pl = 1u;
+                    kp = 1u;
+#pragma UNROLL(1)
+                    for (i = 0u; i < 9u; i++) {
+                        d = *(const uint32_t *)(uintptr_t)(p + 4u + 4u * i) ^ ((i + 1u) | (uint32_t)zm_s_wid[i] << 8);
+                        if (d) pl = 0u;
+                        if (d != (i == 0u ? NB_LOW << 16 : i == 1u ? (16u - NB_LOW) << 16 : 0u)) kp = 0u;
+                    }
+                    dp |= pl << s;
+                    dk |= kp << s;
+                } else if (t == FI_SOUNDS && !n) {
+                    n = w >> 8 & 255u;
+                    if (n > MB_MAXSND) n = MB_MAXSND;
+#pragma UNROLL(1)
+                    for (i = 0u; i < n; i++) {  /* 4-byte entries (fxinfo v1): words; mb_text checks the characters */
+                        e = *(const uint32_t *)(uintptr_t)(p + 4u + 4u * i);
+                        if (e != st->snm[i]) chg = 1u;
+                        st->snm[i] = e;
+                    }
+                }
             }
-            dp |= pl << s;
-            dk |= kp << s;
         }
-        p = n ? 0u : fi_item(a, FI_SOUNDS);
-        if (!p) continue;
-        w = *(const volatile uint32_t *)(uintptr_t)p;
-        n = w >> 8 & 255u;
-        if (n > MB_MAXSND) n = MB_MAXSND;
-#pragma UNROLL(1)
-        for (i = 0u; i < n; i++) {      /* 4-byte entries (fxinfo v1): words; mb_text checks the characters */
-            p += 4u;
-            e = *(const volatile uint32_t *)(uintptr_t)p;
-            if (e != st->snm[i]) chg = 1u;
-            st->snm[i] = e;
-        }
+        if (fr == me) ch |= bc;         /* a source paired with us (or with any sender) */
     }
     st->srcch = ch;
     st->fiok = ok;
@@ -725,10 +756,12 @@ static void mb_store(volatile MbState *st, const ZmFw *t, uint32_t me, uint32_t 
     uint32_t t0 = TSCL, i, x, same, patch;
     if (t0 - st->last > MB_AWAY_CYC) st->sv = 0u;   /* away (ctx[3] may have been lent out): load again */
     st->last = t0;
-    if (++st->tick >= MB_POLL) {
+    x = st->sv && !st->settle ? MB_POLL : MB_POLLF;
+    if (++st->tick == x - 1u)
+        mb_slist(st, d3, t->slots, me); /* the info blocks the call before the poll (one peak each) */
+    else if (st->tick >= x) {
         st->tick = 0u;
         patch = ZM_U32(t->patch);
-        mb_slist(st, d3, t->slots, me);
         mb_chain(st, t, me, st->sv && patch == st->cpatch && !st->settle);  /* markers: loaded, settled */
         if (st->sbout) {                /* our SndBank out of range: the stored melody can't be read whole */
             st->sv = 0u;                /* no load, no saves (the RAM melody plays on) until it is back */
@@ -850,6 +883,15 @@ void Fx_SFX_MeloBox(unsigned int *ctx)
 #ifndef MB_SELFTEST
     const ZmFw *dz = 0;                 /* rows for DrumBox (own slot, known firmware) */
 #endif
+#ifdef CP_FIELD
+    uint32_t cpt0 = TSCL;
+#endif
+#ifdef MB_PARTS
+    uint32_t cpq = cpt0;                /* TSCL at the last part's end */
+#define MB_PART(k) do { uint32_t tq_ = TSCL; cp_endf(&st->cpp[k], tq_ - cpq, (k) + 1u); cpq = tq_; } while (0)
+#else
+#define MB_PART(k) do { } while (0)
+#endif
 
     *magicDst = *magicSrc;              /* audio passes through untouched */
 
@@ -903,10 +945,15 @@ void Fx_SFX_MeloBox(unsigned int *ctx)
     }
     mb_g = st;                          /* the active copy (knob texts) */
     n = 16u << st->ov[MB_O_LEN];
-    fw = zm_fw_ok();
+    if (st->fwx != ~st->fwc || st->fwc > ZM_NFW) {     /* the OS check once (fresh or overwritten state) */
+        st->fwc = zm_fw_ok();
+        st->fwx = ~st->fwc;
+    }
+    fw = st->fwc;
     own = fw && (uint32_t)ctx[0] < zm_fws[fw - 1u].slots       /* and the own slot's record is still ours */
           && ZM_U32(zm_fws[fw - 1u].rec + 44u * (uint32_t)ctx[0] + 4u) == ZM_S_ID(MB_FXID);  /* (else being replaced: the rows aren't ours) */
 
+    MB_PART(0);                         /* (probe: entry, state) */
     /* MIDI out: the port's heartbeat every call while the slot is ours (being
      * replaced: the area is the next effect's, hands off) */
     {
@@ -948,10 +995,12 @@ void Fx_SFX_MeloBox(unsigned int *ctx)
         }
     }
 
+    MB_PART(1);                         /* (probe: MIDI out, lock) */
 #ifndef MB_SELFTEST
     /* storage: load, save (a load or a refusal sets the grids, LENGTH and
      * mode 3: the knobs jump below) */
     if (own) mb_store(st, &zm_fws[fw - 1u], (uint32_t)ctx[0], (uint32_t)ctx[3]);
+    MB_PART(2);                         /* (probe: storage) */
     if (st->full) st->full--;
     /* DrumBox: stopped every call until loaded (after a patch change the OS
      * fills the rows from the records a few calls late), while stopped at
@@ -986,6 +1035,7 @@ void Fx_SFX_MeloBox(unsigned int *ctx)
     }
     n = 16u << st->ov[MB_O_LEN];
 #endif
+    MB_PART(3);                         /* (probe: DrumBox, SongBox's clock) */
 
     /* knob k jumps to v (own patch columns + params, as zmenu's jump);
      * unknown firmware: it stays (pickup). Not before the first load: the
@@ -1074,23 +1124,45 @@ void Fx_SFX_MeloBox(unsigned int *ctx)
 #undef MB_CANJUMP
 
     /* knob maxes (descriptor +0x0C): knob 2 the values / options, knob 3 the
-     * scroll range / the option's values; written only when changed */
+     * scroll range / the option's values; written when they change (the copy
+     * mxc; the descriptor check below compares the descriptor with it) */
     {
         volatile unsigned int *d = (volatile unsigned int *)ZM_DESC;
         uint32_t m2 = !st->mode ? MB_NOPT - 1u : MB_MAXVAL;
         uint32_t m3 = !st->mode ? mb_o3(st, st->opt, 1u) : n - 1u;
-        if (d[12u * (2u + MB_EDIT) + 3u] != m2) d[12u * (2u + MB_EDIT) + 3u] = m2;
-        if (d[12u * (2u + MB_SCRLL) + 3u] != m3) d[12u * (2u + MB_SCRLL) + 3u] = m3;
+        if (st->mxc[0] != m2) { st->mxc[0] = m2; d[12u * (2u + MB_EDIT) + 3u] = m2; }
+        if (st->mxc[1] != m3) { st->mxc[1] = m3; d[12u * (2u + MB_SCRLL) + 3u] = m3; }
     }
+    MB_PART(4);                         /* (probe: knobs, modes, maxes) */
 
     /* knob k's name. MENU: the option's question word k. A track: item off
      * + k: "" for item 0, "END" after step n, else the step's 2 digits, then
      * "___" (rest), "Hld" (hold), "_" + a natural note + octave or a sharp
-     * note + octave */
+     * note + octave. Built only when what they show changed (mode, option,
+     * position, length, FULL, the three steps' values): reading and
+     * writing the descriptor every call cost ~28 % of a call. Then one knob
+     * per call, in turn (as SongBox), compared with the copy nmc (own
+     * state); the descriptor check below compares the descriptor with it. */
     nmax = n;
     grid = st->grid[st->mode ? st->mode - 1u : 0u];
+    x = st->off;
+    r2 = 0u;                            /* the three shown steps' values (track modes) */
 #pragma UNROLL(1)
-    for (k = 0u; k < MB_NKNOB; k++) {
+    for (k = 0u; k < MB_NKNOB; k++)
+        r2 = r2 << 8 | (st->mode && x + k - 1u < nmax ? grid[x + k - 1u] : 255u);
+    r3 = 1u << 31 | st->mode | st->opt << 2 | nmax << 8 | x << 16 | (st->full != 0u) << 30;
+#ifdef MB_FULLWHY
+    r2 ^= st->full << 24;               /* (test build: the numbers change while FULL shows) */
+#endif
+    if (r3 != st->nkey[0] || r2 != st->nkey[1]) {
+        st->nkey[0] = r3;
+        st->nkey[1] = r2;
+        st->npend = (1u << MB_NKNOB) - 1u;      /* all three, one per call (as SongBox) */
+    }
+    if (st->npend) {
+    k = st->npend & 1u ? 0u : st->npend & 2u ? 1u : 2u;
+    st->npend &= ~(1u << k);
+    {
         volatile unsigned char *nm = (volatile unsigned char *)&ZM_DESC[12u * (2u + k)];
         const char *q = 0;
         uint32_t item = st->off + k, c2, c3, c4, o, end = 0u;        if (!st->mode) q = mb_str(MB_S_Q + 3u * st->opt + k);
@@ -1143,16 +1215,38 @@ void Fx_SFX_MeloBox(unsigned int *ctx)
                     i == 3u ? (unsigned char)('0' + b - 100u * hu - 10u * te) : 0u;
             }
 #endif
-            if (nm[i] != v) {
+            if (st->nmc[k][i] != v) {
+                st->nmc[k][i] = v;
                 nm[i] = v;
                 changed = 1u;
             }
+        }
+    }
+    }
+    /* descriptor check, one item every MB_DCHK calls: a name character or
+     * a knob max against its copy (a descriptor reset is fixed) */
+    if (st->nvt) st->nvt--;
+    else {
+        st->nvt = MB_DCHK;
+        k = st->nvi >> 3;
+        i = st->nvi & 7u;
+        st->nvi = st->nvi >= 8u * MB_NKNOB + 1u ? 0u : st->nvi + 1u;
+        if (k < MB_NKNOB) {
+            volatile unsigned char *nm = (volatile unsigned char *)&ZM_DESC[12u * (2u + k)];
+            if (nm[i] != st->nmc[k][i]) {
+                nm[i] = st->nmc[k][i];
+                changed = 1u;
+            }
+        } else {
+            volatile unsigned int *dm = (volatile unsigned int *)&ZM_DESC[12u * (2u + MB_EDIT + i) + 3u];
+            if (*dm != st->mxc[i]) *dm = st->mxc[i];
         }
     }
     if (changed) {
         st->posts = ZM_POSTS;
         st->postWait = 0u;
     }
+    MB_PART(5);                         /* (probe: knob names) */
 
 #ifdef MB_SELFTEST
     /* self-test: decoder, one vector per call (n, step flag, FNV-1a hash of
@@ -1273,7 +1367,7 @@ void Fx_SFX_MeloBox(unsigned int *ctx)
                 }
         }
         if (st->play && start) {        /* step start: the tracks a sound source plays */
-            st->fw = x = zm_fw_ok();
+            st->fw = x = fw;            /* (the cached OS check) */
             st->bch = x && own ? st->srcch : 0u;
 #pragma UNROLL(1)
             for (t = 0u; t < MB_NTRK; t++)
@@ -1312,6 +1406,7 @@ void Fx_SFX_MeloBox(unsigned int *ctx)
         }
     }
 
+    MB_PART(6);                         /* (probe: playback, notes) */
     /* the own voices: level steps once per call, ramps linearly over the 8
      * samples; added to both channels while the footswitch is on */
 #pragma UNROLL(1)
@@ -1344,6 +1439,11 @@ void Fx_SFX_MeloBox(unsigned int *ctx)
         }
     }
 
+#ifdef MB_PARTS
+    MB_PART(7);                         /* (probe: own voices) */
+#elif defined(CP_FIELD)
+    cp_end(&st->cp, TSCL - cpt0);       /* (before the redraw: its post call stays the tail call) */
+#endif
     /* redraw after a rename (only on a known OS, own card on screen) */
     if (st->posts) {
         if (st->postWait) st->postWait--;

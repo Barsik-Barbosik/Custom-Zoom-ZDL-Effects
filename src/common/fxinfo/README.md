@@ -71,6 +71,7 @@ its storage):
 | Type | Name | Entries |
 |---|---|---|
 | 4 | data | width 4, one per storage knob other effects may write: byte 0 knob (1-9), byte 1 the patch field's bits, byte 2 low bits the publisher keeps (its own settings; others leave them as read), byte 3 flags (0) |
+| 5 | from | count 1, width 4: the chain slot (0-5) whose MIDI bus messages a sound source plays (paired with one sender), 255 = none. A sender counts a block's channels only when this is its own slot; a block without it plays every sender |
 
 ## Writer rules
 

@@ -119,6 +119,11 @@ The host effect must not use these 128 bytes for anything else.
    replaced, a new epoch). Otherwise its notes hang.
 6. Call the receiver **before** the footswitch check, so a switched-off
    receiver keeps its read positions up to date.
+7. A receiver may also pick its senders by slot (`in.from`, `in.live`):
+   SndBank plays only the nearest live sender before it in the chain
+   (wrapping), so each sender can have its own SndBank on the same
+   channels. It says which slot it plays in its
+   [info block](../fxinfo/README.md) (item `from`).
 
 Latency: a receiver after the sender in the chain hears a message in the
 same call; a receiver before it hears it one call later (~0.18 ms).

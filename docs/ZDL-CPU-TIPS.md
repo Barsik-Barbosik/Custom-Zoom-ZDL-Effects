@@ -41,7 +41,14 @@ cost has to keep it out.
   ("A 19/6", "V 28/13", "N 12/1": peak / mean % for the call start, the
   voices and the knob names). Footswitch off resets them.
 - Meter separate parts of the call, not only the whole: the cost was
-  never where we expected it (SongBox's knob-name code had a 19 % peak).
+  never where we expected it (SongBox's knob-name code had a 19 % peak;
+  MelodyBox's knob names took 28 % of every call, ~80 % of its load).
+- To read the numbers over USB instead, write them into a knob field of a
+  data-holding effect in the same patch (our Floppy's record row, which a
+  USB patch read returns): `src/common/cpuprobe/`. Several effects can
+  meter at once, each in its own field; a whole chain's sum of means shows
+  how close a patch is to crackling (ours: 82..87 % crackled, ~55 % with
+  one effect less played clean).
 - Build the probe as a separate variant (`build.py --probe`) so the real
   build stays byte-identical. A probe adds code: check the load limit.
 - Peaks scatter: something outside the effect (an OS interrupt) takes
@@ -68,6 +75,9 @@ cost has to keep it out.
 | **One start per call:** a lane's first sample is its own call, and the render loop stops after each lane's sample | no spike at the start of a drum | works (not measured) |
 | Knob names: write one name per call, in turn, and only bytes that differ | names N peak 19 → 12 % | works |
 | Rewrite knob names only when what they show changes (plus a slow refresh) | N mean 7 → 1 % | works |
+| MelodyBox built its 3 knob names (8 characters each) and compared them with the descriptor on every call. Now: only when what they show changes, one knob per call, compared with a copy in the own state, one descriptor character checked every 8 calls (a descriptor reset still gets fixed) | names 28 → 0 % mean; MelodyBox 35 → 4 % mean; a crackling 5-effect patch plays clean | works |
+| Knob maxes (descriptor +0x0C): keep the last written value in the state, write on change, check the descriptor in the same slow cycle | no descriptor read per call | works (MelodyBox) |
+| Split a periodic poll in two calls (the other slots' info blocks one call, the data storage the next) and poll less often once loaded (every 1,024 calls, every 256 until loaded and settled) | MelodyBox storage peak 31..37 → 17..28 % | works |
 | A check pass over a big cache in slices (`DB_CHECK_N` samples per call), fast only right after a patch switch | | works |
 | Skip work that has no audible result: muted lanes, empty lanes, the bands a drum doesn't use | | works (but see section 7) |
 

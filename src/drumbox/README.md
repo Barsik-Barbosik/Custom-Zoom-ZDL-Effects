@@ -764,7 +764,7 @@ toms) and `synth_cymbal` (hats, rides, crashes).
 | `kits.py` | Loads `drums/`, the kits and their names → `drumbox_kits.h` (tables) and `drumbox_synth.h` (synth drum code) |
 | `synth_lib.py` | Python mirrors of the DSP helpers the synth drums use |
 | `drumbox.c` | Audio function `Fx_SFX_DrumBox`: sound engine and sequencer |
-| `build.py` | Generates the headers, runs `cl6x`, then the linker → `../../dist/DrumBox.ZDL` |
+| `build.py` | Generates the headers, runs `cl6x`, then the linker → `../../dist/DrumBox.ZDL` (test builds: `--probe`, `--cpuprobe` = load meter into Floppy knob 2, src/common/cpuprobe) |
 | `preview.py` | Python mirror of the DSP; renders songs to `preview/*.wav` |
 | `drum_analyze.py` | WAV samples → sampled drum files (needs numpy) |
 | `drum_sample.py` | Adds a real-sample start (ADPCM) to a sampled drum |

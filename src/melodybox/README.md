@@ -1,8 +1,9 @@
 # MelodyBox — note sequencer / player (in development)
 
 MelodyBox (`MeloBox`) plays two tracks of notes (for example a melody
-and a bass line) through SndBank (`src/sndbank/`), the sound source, in the
-same patch. Without SndBank, MelodyBox plays both tracks itself with a simple
+and a bass line) through SndBank (`src/sndbank/`), the sound source, placed
+after it in the same patch (a SndBank plays the nearest sender before it).
+Without SndBank, MelodyBox plays both tracks itself with a simple
 built-in voice each (a soft sawtooth synth, about as loud as SndBank's PB);
 SOUND1 / SOUND2 then show `Sw` and set only its volume (the chosen
 SndBank sound is kept for when SndBank is back). The guitar signal passes
@@ -105,7 +106,7 @@ turn, like SongBox); store the patch as usual to keep it.
 | File | Purpose |
 |---|---|
 | `melodybox.c` | Audio function `Fx_SFX_MeloBox`: step lists (2 tracks), knob names, step editing, MENU, playback |
-| `build.py` | Runs `cl6x` and the linker → `MeloBox.ZDL` (SFX, gid 7, fxid 519) |
+| `build.py` | Runs `cl6x` and the linker → `MeloBox.ZDL` (SFX, gid 7, fxid 519); test builds: `--cpuprobe` (load meter), `--cpuparts` (the audio call's parts) |
 | `packer/melopack.py` | Model of the storage format (the spec): packer, unpacker, size table and tests |
 | `packer/melopack.h` | The format in C (decoder + packer), checked against the model on the pedal (`build.py --selftest decode` / `pack`) |
 | `packer/melopack_vectors.txt` | Test vectors written by `melopack.py`, for checking the C version |

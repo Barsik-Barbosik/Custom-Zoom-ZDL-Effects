@@ -17,3 +17,4 @@ src/songbox/preview/
 .idea/
 desktop.ini
 Thumbs.db
+.claude/settings.local.json

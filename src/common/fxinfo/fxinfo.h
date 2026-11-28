@@ -27,7 +27,7 @@
  * field, length, sum); count a block only when its heartbeat moved since
  * your previous look (looks at least FI_LOOK calls apart): blocks of
  * removed effects stay in memory with a frozen heartbeat. fi_item() finds
- * an item. Copy what you need into your own state (the other area may
+ * an item; fi_first() / fi_next() walk all items once (several types). Copy what you need into your own state (the other area may
  * change any time).
  *
  * Rules (ZDL): force-inlined, no stack arrays, no divide, no globals. */
@@ -64,6 +64,8 @@
                                          * byte 2 low bits the publisher keeps (others leave them),
                                          * byte 3 flags (0) */
 #define FI_DATA4(knob, bits, keep) ((uint32_t)(knob) | (uint32_t)(bits) << 8 | (uint32_t)(keep) << 16)
+#define FI_FROM     5u                  /* count 1, width 4: the chain slot (0..5) whose MIDI bus messages
+                                         * it plays (a sound source paired with one sender), 255 = none */
 #define FI_K_MELODIC 0u                 /* sound kinds */
 #define FI_K_DRUMS   1u                 /* a drum kit (its notes' names: a later item type) */
 /* A 4-byte entry (kind + 3 name characters) as a word. */
@@ -133,35 +135,53 @@ FI_INLINE(fi_at_slot)
 static inline uint32_t fi_at_slot(uint32_t d3, uint32_t own, uint32_t s)
 {
     uint32_t a = fi_hdr_at(d3 + 12u * s - 12u * own), m, n, sum, i;
-    const volatile FiHdr *h;
-    const volatile uint32_t *r;
+    const FiHdr *h;
+    const uint32_t *r;
     if (!a) return 0u;
-    h = (const volatile FiHdr *)(uintptr_t)a;
+    h = (const FiHdr *)(uintptr_t)a;
     if (h->magic != FI_MAGIC) return 0u;
     m = h->meta;
     n = m >> 16;
     if ((m & 255u) != FI_VERSION || (m >> 8 & 255u) != s || n > FI_MAXREC || (n & 3u)) return 0u;
-    r = (const volatile uint32_t *)(uintptr_t)(a - n);
+    r = (const uint32_t *)(uintptr_t)(a - n);
     sum = m;
 #pragma UNROLL(1)
     for (i = 0u; i < n >> 2; i++) sum += r[i];
     return sum == h->sum ? a : 0u;
 }
 
+/* Items of the record of the header at a (from fi_at_slot), one walk:
+ *     for (p = fi_first(a); p < a; p = q) {
+ *         q = fi_next(p);
+ *         if ((*(const uint32_t *)p & 255u) == FI_END || q > a) break;
+ *         .. the item at p ..
+ *     }
+ * (q > a: the item runs past the record: broken, stop.) */
+FI_INLINE(fi_first)
+static inline uint32_t fi_first(uint32_t a)
+{
+    return a - (((const FiHdr *)(uintptr_t)a)->meta >> 16);
+}
+
+FI_INLINE(fi_next)
+static inline uint32_t fi_next(uint32_t p)
+{
+    uint32_t w = *(const uint32_t *)(uintptr_t)p;
+    return p + 4u + (((w >> 8 & 255u) * (w >> 16 & 255u) + 3u) & ~3u);
+}
+
 /* The address of the first item of the given type in the record of the
- * header at a (from fi_at_slot), or 0. */
+ * header at a, or 0. */
 FI_INLINE(fi_item)
 static inline uint32_t fi_item(uint32_t a, uint32_t type)
 {
-    uint32_t p = a - (((const volatile FiHdr *)(uintptr_t)a)->meta >> 16), w, q;
+    uint32_t p, q, t;
 #pragma UNROLL(1)
-    while (p < a) {
-        w = *(const volatile uint32_t *)(uintptr_t)p;
-        if ((w & 255u) == FI_END) return 0u;
-        q = p + 4u + (((w >> 8 & 255u) * (w >> 16 & 255u) + 3u) & ~3u);
-        if (q > a) return 0u;           /* runs past the record: broken */
-        if ((w & 255u) == type) return p;
-        p = q;
+    for (p = fi_first(a); p < a; p = q) {
+        q = fi_next(p);
+        t = *(const uint32_t *)(uintptr_t)p & 255u;
+        if (t == FI_END || q > a) break;
+        if (t == type) return p;
     }
     return 0u;
 }

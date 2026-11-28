@@ -54,6 +54,7 @@ PACKER = HERE / "packer"
 NOTEBUS = PROJECT / "src" / "common" / "notebus"
 MIDIBUS = PROJECT / "src" / "common" / "midibus"
 FXINFO = PROJECT / "src" / "common" / "fxinfo"
+CPUPROBE = PROJECT / "src" / "common" / "cpuprobe"
 SPACE = 3                                               # --opt_for_space, as SongBox / SndBank (the packer: size)
 PACK_KEEP_PLAIN = 4     # pack self-test: P lines with 64 steps, one track, 2 parts kept (fit 8 flash blocks)
 KNOB_SLOTS = [(1, 0), (126, 0), (127, 0)]                # blank 1x1 knobs, outside the frame
@@ -152,7 +153,8 @@ def write_selftest(path: Path, pack: bool) -> int:
     return len(vecs)
 
 
-def build(out_zdl: Path, selftest: str = "", probe: bool = False, fullwhy: bool = False) -> None:
+def build(out_zdl: Path, selftest: str = "", probe: bool = False, fullwhy: bool = False,
+          cpuprobe: bool = False, cpuparts: bool = False) -> None:
     from linker import LinkerConfig, link, params_from_manifest  # noqa: E402
 
     def knob(name: str, mx: int, getstr: str, d: int = 0) -> dict:
@@ -182,7 +184,11 @@ def build(out_zdl: Path, selftest: str = "", probe: bool = False, fullwhy: bool 
         defines.append("MB_DIRTY=1")
     if fullwhy:                                         # a refused save: knob 2 shows F:1..F:7 (which check)
         defines.append("MB_FULLWHY=1")
-    compile_c(HERE / "melodybox.c", obj, include=[ZMENU, NOTEBUS, MIDIBUS, FXINFO, PACKER], defines=defines, space=SPACE)
+    if cpuprobe:                                        # load meter in Floppy knob 3 (cpuprobe.h)
+        defines.append("CP_FIELD=3")
+    if cpuparts:                                        # the call's 8 parts in Floppy knobs 1-8 (MB_PART)
+        defines += ["CP_FIELD=3", "MB_PARTS=1"]
+    compile_c(HERE / "melodybox.c", obj, include=[ZMENU, NOTEBUS, MIDIBUS, FXINFO, PACKER, CPUPROBE], defines=defines, space=SPACE)
     link(LinkerConfig(
         effect_name="MeloBox",
         audio_func_name="Fx_SFX_MeloBox",
@@ -212,6 +218,12 @@ def main() -> None:
     fullwhy = "--fullwhy" in args
     if fullwhy:
         args.remove("--fullwhy")
+    cpuprobe = "--cpuprobe" in args
+    if cpuprobe:
+        args.remove("--cpuprobe")
+    cpuparts = "--cpuparts" in args
+    if cpuparts:
+        args.remove("--cpuparts")
     if "--selftest" in args:
         i = args.index("--selftest")
         selftest = args[i + 1] if i + 1 < len(args) else ""
@@ -219,9 +231,9 @@ def main() -> None:
     if len(args) == 2 and args[0] == "--out" and selftest in ("", "decode", "pack"):
         out = Path(args[1]).resolve()
     else:
-        sys.exit("usage: python -B src/melodybox/build.py [--selftest decode|pack] [--probe] [--fullwhy] --out P")
+        sys.exit("usage: python -B src/melodybox/build.py [--selftest decode|pack] [--probe] [--fullwhy] [--cpuprobe | --cpuparts] --out P")
     out.parent.mkdir(parents=True, exist_ok=True)
-    build(out, selftest, probe, fullwhy)
+    build(out, selftest, probe, fullwhy, cpuprobe, cpuparts)
 
 
 if __name__ == "__main__":

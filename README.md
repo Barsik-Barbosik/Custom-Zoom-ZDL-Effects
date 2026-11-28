@@ -83,6 +83,7 @@ Each effect has its own `build.py`; see its README for the commands.
 | `src/common/midibus/` | midibus: C library for MIDI messages between ZDL effects in one chain (`midibus.h`), port layout, rules and cost in its [README](src/common/midibus/README.md); tested on the B1Xon only |
 | `src/common/fxinfo/` | fxinfo: an info block an effect publishes for the other effects in the chain (SndBank's sound names for MelodyBox; `fxinfo.h`), layout and rules in its [README](src/common/fxinfo/README.md); tested on the B1Xon only |
 | `src/common/notebus/` | notebus: SndBank's voice settings, set by MelodyBox (`notebus.h`; its note events were replaced by midibus), described in its [README](src/common/notebus/README.md) |
+| `src/common/cpuprobe/` | cpuprobe: load meter for test builds (`cpuprobe.h`; `--cpuprobe` in the build scripts): peak / mean % of an audio call into a Floppy knob, read over USB; see its [README](src/common/cpuprobe/README.md) |
 | `build/` | The linker that turns the TI object file into a ZDL, based on repeat98's, with additions (see its header); shared build helpers (`zdl_build.py`) |
 | `tools/` | Experimental G1on-family USB SysEx tools (effect files, patch read, live knob set, patch switch), used during development; see [tools/README.md](tools/README.md) |
 | `docs/HARDWARE-NOTES.md` | What was learned on the hardware: load limit, `_init`, knob ranges, DSP load, ... |

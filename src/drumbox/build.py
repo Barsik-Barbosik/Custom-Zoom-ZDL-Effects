@@ -129,6 +129,11 @@ def main() -> None:
         if "--out" not in sys.argv:
             sys.exit("[drumbox] --probe needs --out (probes never go to dist/)")
         cflags.append("--define=DB_PROBE=1")
+    if "--cpuprobe" in args:
+        if "--out" not in sys.argv:
+            sys.exit("[drumbox] --cpuprobe needs --out (probes never go to dist/)")
+        # load meter in Floppy knob 2 (src/common/cpuprobe/cpuprobe.h)
+        cflags += ["--define=CP_FIELD=2", f"--include_path={PROJECT / 'src' / 'common' / 'cpuprobe'}"]
     follow = "--no-follow" not in args
     if follow:
         # follow mode: a song sequencer in the chain may drive the knobs

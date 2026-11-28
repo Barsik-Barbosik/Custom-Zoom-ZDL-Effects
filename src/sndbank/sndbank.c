@@ -1,18 +1,27 @@
 /*
- * SndBank: the sound source for MelodyBox (in development). It plays the
- * notes other effects send over the MIDI bus (src/common/midibus/midibus.h)
- * with SongBox's instrument engine: MIDI channel 1 plays voice 1, channel 2
- * voice 2. It has no knobs to play with: its 9 knobs hold stored data (the
- * patch field widths of Floppy, 13,13,13,8,8,8,8,27,8 bits) and are locked.
+ * SndBank: the sound source for MelodyBox and SongBox (in development). It
+ * plays the notes another effect sends over the MIDI bus
+ * (src/common/midibus/midibus.h) with SongBox's instrument engine: MIDI
+ * channel 1 plays voice 1, channel 2 voices 2-4 (chords). It has no knobs
+ * to play with: its 9 knobs hold stored data (the patch field widths of
+ * Floppy, 13,13,13,8,8,8,8,27,8 bits) and are locked.
+ *
+ * Its sender: the nearest live sender before it in the chain (wrapping, as
+ * the storage owner range), e.g. SongBox | SndBank | MelodyBox | SndBank.
+ * Messages of other senders are ignored. A new sender (or the sender gone)
+ * releases the held notes and drops its Program Change / CC 7 settings.
  *
  * MIDI in: read every audio call (also with the footswitch off). Note on
- * (velocity > 0; velocity not used yet) plays the note on its channel's
- * voice (one note per voice: a new note replaces the held one); note off
- * (or note on with velocity 0) ends it only if it is the held note. A
- * sender that disappears (removed, replaced, set up again) releases the
- * notes it held. Other messages are ignored.
+ * (velocity > 0; velocity not used yet) plays the note: channel 1 on voice
+ * 1 (a new note replaces the held one), channel 2 on the voice holding the
+ * same note, else a free one, else the next in turn of voices 2-4; note off
+ * (or note on with velocity 0) ends the voice of its channel holding that
+ * note. Program Change (sound 0..8) and CC 7 (level: 0..127 -> 0..19,
+ * (d2 * 155 + 512) >> 10; a sender sends (level * 107) >> 4) set the
+ * channel's sound / level instead of the stored setting. Other messages
+ * are ignored.
  *
- * Voice settings (notebus.h's interface): voice b's sound value is byte b
+ * Voice settings (notebus.h's interface): channel c's sound value is byte c
  * of the stored knob fields (knob 1's 13 bits, then knob 2's), read from
  * the record row at every look (SB_LOOK calls): sound value = sound * 20 +
  * level (as SongBox's Bass / Keys knobs): sounds (-> SongBox part) 0 PB,
@@ -42,8 +51,10 @@
  * load a few calls after a patch change); until then turns pass.
  *
  * Sound list: published every look as an info block (src/common/fxinfo/
- * fxinfo.h): the sounds' names in sound order (PB .. Pk) and the played
- * channels, so MelodyBox shows SndBank's names without a copy of its own.
+ * fxinfo.h): the sounds' names in sound order (PB .. Pk), the played
+ * channels and the sender's slot (FROM), so MelodyBox shows SndBank's names
+ * without a copy of its own and plays its own voice when no SndBank plays
+ * its notes.
  *
  * Knob names and texts "Data" (one shared getstr).
  */
@@ -58,6 +69,9 @@
 #include "notebus.h"
 #include "midibus.h"
 #include "fxinfo.h"
+#ifdef CP_FIELD
+#include "cpuprobe.h"                   /* load meter, probe builds only */
+#endif
 
 /* rarely run engine code: one copy in .text, called (as SongBox's SS_COLD) */
 #define SB_DO_PRAGMA(x) _Pragma(#x)
@@ -66,7 +80,7 @@
 
 #pragma CODE_SECTION(Fx_SFX_SndBank, ".audio")
 
-#define SB_MAGIC  0x53424E35u           /* "SBN5"; new value on any state layout change */
+#define SB_MAGIC  0x53424E36u           /* "SBN6"; new value on any state layout change */
 #define SB_ID     ((7u << 24) | 531u)  /* own record word (SFX, FXID in build.py) */
 #define SB_WT_STEP 1u                   /* wavetable rows per call (SongBox: SS_WT_STEP 3, ~4,000 cycles, in its
                                          * count-in); 1 keeps the peak low when SndBank moves to another slot
@@ -74,7 +88,10 @@
 #define SB_LOOK   64u                   /* calls between looks (~12 ms) */
 #define SB_LWAIT  16u                   /* looks before the shadow is taken (~190 ms) */
 #define SB_NK     9u                    /* knobs (columns 2..10) */
-#define SB_NV     2u                    /* voices = MIDI channels 1, 2 (settings in knobs 1, 2) */
+#define SB_NCH    2u                    /* MIDI channels 1, 2 (settings in knobs 1, 2) */
+#define SB_NV     4u                    /* voices: channel 1 voice 0, channel 2 voices 1..3 */
+#define SB_NONE   255u                  /* no sender / no Program Change or CC 7 setting */
+#define SB_QUIET  0.0001f               /* envelope below this, gate closed: the voice is silent (-80 dB) */
 #define SB_NSOUND 9u                    /* sounds: SongBox's parts without the duplicates */
 #define SS_INC0   0.000185392266f       /* note 0's phase step per sample (songbox_sound.h) */
 #define SS_SEMI   1.05946309f           /* one semitone up (songbox_sound.h) */
@@ -112,8 +129,10 @@ static const SsConst sb_c = {
 /* The info block's record (fxinfo.h): the sounds (names in sound order,
  * as snd_part), the played channels, the storage knobs (DATA: 1-9 at the
  * G1on field widths; the voice settings = the first 16 bits, knob 1's 13
- * and knob 2's low 3 (notebus.h NB_SV_*), are kept). */
-#define SB_NREC (13u + SB_NSOUND)
+ * and knob 2's low 3 (notebus.h NB_SV_*), are kept), then the sender's
+ * slot (FROM, written into the state's copy at each publish). */
+#define SB_NREC (13u + SB_NSOUND)       /* the constant part */
+#define SB_NPUB (SB_NREC + 2u)          /* + FROM */
 static const uint32_t sb_info[SB_NREC] = {
     FI_ITEM(FI_SOUNDS, SB_NSOUND, 4u),
     FI_ENTRY4(FI_K_MELODIC, 'P', 'B', 0), FI_ENTRY4(FI_K_MELODIC, 'T', 'r', 0),
@@ -140,10 +159,14 @@ typedef struct {
     uint32_t wait;                      /* calls until the next look */
     uint32_t fw;                        /* zm_fw_ok() at the last look */
     uint32_t note[SB_NV];               /* per voice: the held note (0x80 | note), 0 = none */
-    uint32_t from[SB_NV];               /* per voice: slot of the sender of the held note */
-    uint32_t snd[SB_NV];              /* per voice: sound number of the last note on */
-    uint32_t nsnd[SB_NV], lvl[SB_NV];   /* per voice: the settings' sound (next note on), level */
+    uint32_t snd[SB_NV];                /* per voice: sound number of the last note on */
+    uint32_t nsnd[SB_NCH], lvl[SB_NCH]; /* per channel: the stored settings' sound (next note on), level */
+    uint32_t psnd[SB_NCH], plvl[SB_NCH];    /* per channel: Program Change / CC 7 setting, SB_NONE = none */
+    uint32_t src;                       /* the sender's slot, SB_NONE = none */
+    uint32_t live;                      /* the MIDI in's live ports when src was found */
+    uint32_t nx;                        /* channel 2's next voice in turn (1..3) */
     uint32_t wtn;                       /* wavetable rows built (SS_WT_ROWS: ready) */
+    uint32_t rec[SB_NPUB];              /* the info block's record (sb_info + FROM) */
     SsVoice v[SB_NV];                   /* the voices */
     SsInst inst[SS_NREC];               /* records (unpacked by ss_wt_build) */
     SsBlk blk[SS_NREC];                 /* their block steps */
@@ -151,6 +174,9 @@ typedef struct {
     uint32_t lslot, lwait, lok;         /* shadow: for slot, looks waited, valid */
     uint32_t sh[SB_NK];                 /* shadow: record values (knobs 1, 2: low bits) */
     uint32_t pend[SB_NK];               /* record values at the last look */
+#ifdef CP_FIELD
+    CpMeter cp;
+#endif
     uint32_t magic1;
 } SbState;
 #define SB_WT_BYTES (SS_WT_WORDS * 4u)
@@ -170,6 +196,9 @@ void Fx_SFX_SndBank(unsigned int *ctx)
     uint32_t own = (uint32_t)ctx[0], fw, i, w, note, snd, r, id, b;
     float inc, s;
 
+#ifdef CP_FIELD
+    uint32_t cpt0 = TSCL;
+#endif
     *magicDst = *magicSrc;
 
     if (!arena) return;
@@ -184,8 +213,11 @@ void Fx_SFX_SndBank(unsigned int *ctx)
 #pragma UNROLL(1)
         for (i = 0u; i < sizeof(SbState); ++i) b[i] = 0u;
         st->lslot = own;
-        st->in.chmask = (1u << SB_NV) - 1u;     /* channels 1, 2 */
+        st->in.chmask = (1u << SB_NCH) - 1u;    /* channels 1, 2 */
         st->lvl[0] = st->lvl[1] = NB_SV_DEF;    /* until the first look */
+        st->psnd[0] = st->psnd[1] = st->plvl[0] = st->plvl[1] = SB_NONE;
+        st->src = SB_NONE;
+        st->nx = 1u;
         st->magic0 = SB_MAGIC;
         st->magic1 = SB_MAGIC;
     }
@@ -205,8 +237,13 @@ void Fx_SFX_SndBank(unsigned int *ctx)
         st->wait = SB_LOOK;
         fw = zm_fw_ok();
         st->fw = fw;
-        if (!fw || own >= zm_fws[fw - 1u].slots || ZM_U32(zm_fws[fw - 1u].rec + 44u * own + 4u) == SB_ID)
-            fi_publish(ctx, sb_info, SB_NREC);  /* the sound list (not while the slot is being replaced) */
+        if (!fw || own >= zm_fws[fw - 1u].slots || ZM_U32(zm_fws[fw - 1u].rec + 44u * own + 4u) == SB_ID) {
+#pragma UNROLL(1)
+            for (i = 0u; i < SB_NREC; ++i) st->rec[i] = sb_info[i];
+            st->rec[SB_NREC] = FI_ITEM(FI_FROM, 1u, 4u);
+            st->rec[SB_NREC + 1u] = st->src;
+            fi_publish(ctx, st->rec, SB_NPUB);  /* the sound list (not while the slot is being replaced) */
+        }
         if (!fw || own >= zm_fws[fw - 1u].slots || own != st->lslot
             || ZM_U32(zm_fws[fw - 1u].rec + 44u * own + 4u) != SB_ID) {
             st->lok = 0u;               /* no rows, moved, or being replaced: wait again */
@@ -217,7 +254,7 @@ void Fx_SFX_SndBank(unsigned int *ctx)
                 (zm_fws[fw - 1u].rec + 44u * own + 4u * NB_COL);
             w = NB_SV_CAT(rr[0], rr[1]);
 #pragma UNROLL(1)
-            for (b = 0u; b < SB_NV; ++b) {      /* the voice settings */
+            for (b = 0u; b < SB_NCH; ++b) {     /* the voice settings */
                 snd = NB_SV_BYTE(w, b + 1u);
                 r = (snd * 205u) >> 12;         /* snd / 20, exact below 1024 */
                 if (r >= SB_NSOUND) {
@@ -231,7 +268,7 @@ void Fx_SFX_SndBank(unsigned int *ctx)
                 if (++st->lwait >= SB_LWAIT) {
 #pragma UNROLL(1)
                     for (i = 0u; i < SB_NK; ++i) {
-                        r = i < SB_NV ? rr[i] & NB_LOWMASK : rr[i];
+                        r = i < SB_NCH ? rr[i] & NB_LOWMASK : rr[i];
                         ((volatile SbState *)st)->sh[i] = r;
                         ((volatile SbState *)st)->pend[i] = r;
                     }
@@ -240,7 +277,7 @@ void Fx_SFX_SndBank(unsigned int *ctx)
             } else {
 #pragma UNROLL(1)
                 for (i = 0u; i < SB_NK; ++i) {
-                    r = i < SB_NV ? rr[i] & NB_LOWMASK : rr[i];
+                    r = i < SB_NCH ? rr[i] & NB_LOWMASK : rr[i];
                     if (r != st->sh[i] && r == st->pend[i])
                         ((volatile SbState *)st)->sh[i] = r;  /* the same twice: another effect's write */
                     ((volatile SbState *)st)->pend[i] = r;
@@ -249,26 +286,64 @@ void Fx_SFX_SndBank(unsigned int *ctx)
         }
     }
 
-    /* MIDI in, every call (channel c + 1 = voice c: chmask passes 1, 2) */
+    /* MIDI in, every call (chmask passes channels 1, 2) */
     {
         MbIn *mi = &st->in;             /* a plain local pointer: keeps midibus inlined */
-        uint32_t ms, d1, d2;
+        uint32_t ms, d1, d2, c;
         mb_in_poll(mi, ctx);
         w = mb_in_gone(mi);
+        if (mi->live != st->live || (st->src < MB_NSLOT && (w >> st->src & 1u))) {
+            st->live = mi->live;        /* the sender: the nearest live port before the own slot */
+            r = SB_NONE;
 #pragma UNROLL(1)
-        for (b = 0u; b < SB_NV; ++b)    /* its sender gone: the held note ends */
-            if (st->note[b] && (w >> st->from[b] & 1u)) {
-                st->note[b] = 0u;
-                st->v[b].gate = 0.0f;
+            for (i = 1u; i <= MB_NSLOT; ++i) {
+                c = own >= i ? own - i : own + MB_NSLOT - i;
+                if (mi->live >> c & 1u) {
+                    r = c;
+                    break;
+                }
             }
+            if (r != st->src || (r < MB_NSLOT && (w >> r & 1u))) {
+                st->src = r;            /* a new sender (or gone): its notes and settings end */
+#pragma UNROLL(1)
+                for (b = 0u; b < SB_NV; ++b) {
+                    st->note[b] = 0u;
+                    st->v[b].gate = 0.0f;
+                }
+                st->psnd[0] = st->psnd[1] = st->plvl[0] = st->plvl[1] = SB_NONE;
+            }
+        }
 #pragma UNROLL(1)
         while (mb_in_next(mi, &ms, &d1, &d2)) {
-            b = ms & 15u;
+            if (mi->from != st->src) continue;  /* another sender's */
+            c = ms & 15u;               /* 0, 1 (chmask) */
             r = ms & 0xF0u;
+            if (r == 0xC0u) {           /* Program Change: the channel's sound */
+                if (d1 < SB_NSOUND) st->psnd[c] = d1;
+                continue;
+            }
+            if (r == 0xB0u) {           /* CC 7: the channel's level */
+                if (d1 == 7u) st->plvl[c] = (d2 * 155u + 512u) >> 10;
+                continue;
+            }
+            b = 0u;                     /* the voice: channel 1's, or channel 2's holding the note */
+            if (c) {
+#pragma UNROLL(1)
+                for (b = SB_NV - 1u; b; --b)
+                    if (st->note[b] == (0x80u | d1)) break;
+            }
             if (r == 0x90u && d2) {     /* note on: SongBox's ss_trigger maths */
+                if (c && !b) {          /* channel 2: a free voice, else the next in turn */
+#pragma UNROLL(1)
+                    for (b = SB_NV - 1u; b; --b)
+                        if (!st->note[b]) break;
+                    if (!b) {
+                        b = st->nx;
+                        st->nx = b >= SB_NV - 1u ? 1u : b + 1u;
+                    }
+                }
                 st->note[b] = 0x80u | d1;
-                st->from[b] = mi->from;
-                st->snd[b] = st->nsnd[b];
+                st->snd[b] = st->psnd[c] != SB_NONE ? st->psnd[c] : st->nsnd[c];
                 note = d1;
                 inc = SS_INC0;
 #pragma UNROLL(1)
@@ -278,8 +353,8 @@ void Fx_SFX_SndBank(unsigned int *ctx)
                 st->v[b].inc = inc;
                 st->v[b].gate = 1.0f;
                 st->v[b].trig = 1u;
-            } else if ((r == 0x80u || r == 0x90u) && st->note[b] == (0x80u | d1)) {
-                st->note[b] = 0u;       /* note off of the held note */
+            } else if ((r == 0x80u || r == 0x90u) && (b || !c) && st->note[b] == (0x80u | d1)) {
+                st->note[b] = 0u;       /* note off of a held note */
                 st->v[b].gate = 0.0f;
             }
         }
@@ -290,10 +365,14 @@ void Fx_SFX_SndBank(unsigned int *ctx)
         for (i = 0u; i < 8u; ++i) st->acc[i] = 0.0f;
 #pragma UNROLL(1)
         for (b = 0u; b < SB_NV; ++b) {
+            if (st->v[b].gate <= 0.0f && !st->v[b].trig && st->v[b].env < SB_QUIET)
+                continue;               /* silent: not run (CPU: 4 voices, mostly 1-2 sounding) */
             r = sb_c.snd_part[st->snd[b] < SB_NSOUND ? st->snd[b] : 0u];
             id = sb_c.part_id[r];       /* record | table << 4 */
+            i = b != 0u;                /* its channel */
+            w = st->plvl[i] != SB_NONE ? st->plvl[i] : st->lvl[i];
             ss_run(&st->v[b], &st->inst[id & 15u], &st->blk[id & 15u],
-                   (float)(sb_c.part_lvl[r] * st->lvl[b]) * (0.1f / SS_LVL_DIV), 0.0f, st->acc,
+                   (float)(sb_c.part_lvl[r] * w) * (0.1f / SS_LVL_DIV), 0.0f, st->acc,
                    SB_WT_OF(st) + (id >> 4) * SS_WT_ROWS, st->sf);
         }
         if (params[0] >= 0.5f) {
@@ -306,6 +385,9 @@ void Fx_SFX_SndBank(unsigned int *ctx)
             }
         }
     }
+#ifdef CP_FIELD
+    cp_end(&st->cp, TSCL - cpt0);
+#endif
 }
 
 typedef void (*SbWrite)(float *dst, float v, float k);

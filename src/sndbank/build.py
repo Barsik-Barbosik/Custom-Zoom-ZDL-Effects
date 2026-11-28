@@ -1,6 +1,7 @@
 """Build SndBank.ZDL: the sound source for MelodyBox (SFX 531, in development).
 
   python -B src/sndbank/build.py --out P    # P = scratchpad until the first release
+  python -B src/sndbank/build.py --cpuprobe --out P    # + load meter (cpuprobe.h), probe only
 
 SndBank plays the notes MelodyBox sends over the MIDI bus
 (src/common/midibus/midibus.h, channels 1 and 2) with SongBox's instrument
@@ -30,6 +31,7 @@ ZMENU = PROJECT / "src" / "common" / "zmenu"
 NOTEBUS = PROJECT / "src" / "common" / "notebus"
 MIDIBUS = PROJECT / "src" / "common" / "midibus"
 FXINFO = PROJECT / "src" / "common" / "fxinfo"
+CPUPROBE = PROJECT / "src" / "common" / "cpuprobe"
 SONGBOX = PROJECT / "src" / "songbox"                 # songbox_instr.h, instruments/
 SPACE = 3                                               # --opt_for_space, as SongBox (the engine's loops)
 DSP_COST = 24.0                                         # estimate: two SongBox voices (SongBox: 4 voices + player = 52); not measured
@@ -50,7 +52,7 @@ def make_screen() -> bytes:
     return encode_rle(c)
 
 
-def build(out_zdl: Path) -> None:
+def build(out_zdl: Path, cpuprobe: bool = False) -> None:
     from linker import LinkerConfig, link, params_from_manifest  # noqa: E402
 
     # names and texts "Data" (one shared getstr)
@@ -59,7 +61,9 @@ def build(out_zdl: Path) -> None:
                "edit": "Sb_LockEdit", "getstr": "GetString_SbData"}
               for w in FLOPPY_MAXES]
     obj = HERE / "sndbank.obj"
-    compile_c(HERE / "sndbank.c", obj, include=[ZMENU, NOTEBUS, MIDIBUS, FXINFO, SONGBOX], space=SPACE)
+    defines = ["CP_FIELD=8"] if cpuprobe else []          # load meter in Floppy knob 8 (cpuprobe.h)
+    compile_c(HERE / "sndbank.c", obj, include=[ZMENU, NOTEBUS, MIDIBUS, FXINFO, SONGBOX, CPUPROBE],
+              defines=defines, space=SPACE)
     link(LinkerConfig(
         effect_name="SndBank",
         audio_func_name="Fx_SFX_SndBank",
@@ -82,12 +86,14 @@ def build(out_zdl: Path) -> None:
 
 def main() -> None:
     args = sys.argv[1:]
+    cpuprobe = "--cpuprobe" in args
+    args = [a for a in args if a != "--cpuprobe"]
     if len(args) == 2 and args[0] == "--out":
         out = Path(args[1]).resolve()
     else:
         sys.exit("usage: python -B src/sndbank/build.py --out P")
     out.parent.mkdir(parents=True, exist_ok=True)
-    build(out)
+    build(out, cpuprobe)
 
 
 if __name__ == "__main__":

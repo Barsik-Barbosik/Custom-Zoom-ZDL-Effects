@@ -76,6 +76,9 @@
 #define ZM_COLD(f) SS_COLD(f)
 #define SP_COLD(f) SS_COLD(f)
 #include "zmenu.h"
+#ifdef CP_FIELD
+#include "cpuprobe.h"                   /* load meter, probe builds only */
+#endif
 #include "songpack.h"
 #include "songbox_sound.h"              /* patterns + note steps, from proto.py */
 #include "songbox_drums.h"              /* per style: DrumBox beat, fills; swing amounts */
@@ -354,6 +357,9 @@ typedef struct {
     uint8_t rs[SP_MAX_BARS];            /* ss_style: first bar of bar q's run (same rhythm) */
     uint32_t rsk;                       /* rs[] built for this key (ss_runs_key) */
     SpPack pk;
+#ifdef CP_FIELD
+    CpMeter cp;                         /* load meter (cpuprobe.h), probe builds only */
+#endif
     uint32_t tail;                      /* SS_MAGIC again, the state's last word: another
                                          * effect's (smaller) state at the arena's end
                                          * overwrites it first */
@@ -1740,6 +1746,9 @@ void SS_AUDIO_FUNC(unsigned int *ctx)
     }
 #else
     ss_play(st, ctx);
+#endif
+#ifdef CP_FIELD
+    cp_end(&st->cp, TSCL - t0);         /* (calls that leave early to out: not counted) */
 #endif
 out:
     zm_s_post(&st->zm);                 /* last: the OS call ends the function */

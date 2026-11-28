@@ -7,6 +7,7 @@
   python -B build.py --x2 --out P      # cost probe: pass-through, all code kept (SS_X2)
   python -B build.py --x3 --out P      # cost probe: all but the player (SS_X3)
   python -B build.py --w1 --out P      # headroom probe: pass-through + Keys % busy wait (SS_W1)
+  python -B build.py --cpuprobe --out P   # load meter in Floppy knob 1 (cpuprobe.h)
   python -B build.py --rhythms N --out P   # test build: only the first N rhythms
   python -B build.py --cost C --out P      # test build: declared DSP cost C (heavy patch tests)
   python -B build.py --tests        # only regenerate songbox_tests.h (no TI)
@@ -280,8 +281,8 @@ def main() -> None:
         return
     if "--out" in sys.argv:
         out_zdl = Path(sys.argv[sys.argv.index("--out") + 1]).resolve()
-    elif any(a in sys.argv for a in ("--probe", "--rhythms", "--cost", "--x2", "--x3", "--w1")):
-        sys.exit("[songbox] --probe / --rhythms / --cost / --x2 / --x3 / --w1 need --out P (test builds never go to dist/)")
+    elif any(a in sys.argv for a in ("--probe", "--rhythms", "--cost", "--x2", "--x3", "--w1", "--cpuprobe")):
+        sys.exit("[songbox] --probe / --rhythms / --cost / --x2 / --x3 / --w1 / --cpuprobe need --out P (test builds never go to dist/)")
     else:
         out_zdl = PROJECT / "dist" / "SongBox.ZDL"
     out_zdl.parent.mkdir(parents=True, exist_ok=True)
@@ -299,7 +300,10 @@ def main() -> None:
         defines.append("SS_X3=1")
     if "--w1" in sys.argv:
         defines.append("SS_W1=1")
-    compile_c(HERE / "songbox.c", obj, include=[ZMENU, SONG], defines=defines, space=SPACE)
+    if "--cpuprobe" in sys.argv:                          # load meter in Floppy knob 1 (cpuprobe.h); needs --out
+        defines.append("CP_FIELD=1")
+    compile_c(HERE / "songbox.c", obj, include=[ZMENU, SONG, PROJECT / "src" / "common" / "cpuprobe"],
+              defines=defines, space=SPACE)
     params = [dict(name=n, type="knob", max=mx, default=d, scale="enum", audio_min=0.0,
                    audio_max=float(mx), audio_default=float(d), getstr=f"GetString_Ss{i + 1}",
                    **({"flags": 0} if n == "Tempo" else {}))   # plain knob: no tempo flag (no MS tap button)

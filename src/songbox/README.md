@@ -348,6 +348,7 @@ Needs the TI C6000 Code Generation Tools (see the
 python -B build.py                     # release build -> ../../dist/SongBox.ZDL
 python -B build.py --out PATH          # SongBox.ZDL to PATH
 python -B build.py --probe --out PATH  # with the CPU load meter in INFO (development)
+python -B build.py --cpuprobe --rhythms 132 --out PATH   # load meter into Floppy knob 1 (src/common/cpuprobe)
 python -B build.py --rhythms N --out PATH   # test build with only the first N rhythms
 python -B build.py --cost C --out PATH # test build declaring DSP cost C (heavy patch tests)
 python -B build.py --x2 | --x3 | --w1 --out PATH   # CPU test builds: pass-through / no player / busy wait of Keys %
