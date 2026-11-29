@@ -18,7 +18,9 @@ Packer moves from bar position p (DP over positions, per key):
 More Floppies (parts = 1..4): the stream goes on, 34 tokens per part. In
 words[] part q takes bits 128 q .. 128 q + 105 (4 words each, as zmenu moves
 them); its first 4 bits are the key (part 1) or the part marker (extra
-copies, written by zmenu, skipped here), then its 34 tokens.
+copies, written by zmenu, skipped here), then its 34 tokens. Part 0 may
+be shorter (n0 tokens; SongBox: its own knobs, then the Floppies as parts
+1..): its tokens end at bit e0 = 4 + 3 n0, the next one is part 1's first.
 Settings (SongBox MENU OCTAVE + CH/BAR, a code 0..8; 0 = defaults) first in
 the stream: code 0..6 one token, 7 / 8 token 7 + 0 / 1 (7 + 2..7 read as 0,
 free for later); start(pre = code).
@@ -45,7 +47,7 @@ KEY_BITS = 4
 NTOK = 34                     # (106 - 4) / 3 tokens per part (Floppy)
 BUDGET = NTOK * 3             # 102 token bits per part
 MAX_PARTS = 4                 # Floppies: G1on chain of 5 = SongBox + 4
-NWORDS = 4 * MAX_PARTS        # part q in words[4 q .. 4 q + 3]
+NWORDS = 4 * (MAX_PARTS + 1)  # part q in words[4 q .. 4 q + 3] (+ a short part 0 before the Floppies)
 MAX_BARS = 128
 COPY_MAX_N = 64
 COPY_MAX_C = 8
@@ -101,11 +103,14 @@ def mod12(x: int) -> int:
     return x
 
 
-def next_addr(a: int) -> int:
+def next_addr(a: int, e0: int = CAP_BITS) -> int:
     """Bit address of the token after the one at a (parts are 128 bits apart,
-    tokens fill bits 4..105 of each)."""
+    tokens fill bits 4..105 of each; part 0's tokens end at e0 = 4 + 3 n0,
+    n0 = NTOK: the plain Floppy layout)."""
     a += 3
-    if (a & 127) == 106:
+    if a == e0:
+        a = 128 + KEY_BITS
+    elif (a & 127) == 106:
         a += 26
     return a
 
@@ -148,7 +153,7 @@ class Packer:
         self.cost = [[INF] * (MAX_BARS + 1) for _ in range(2)]
         self.frm = [[0] * (MAX_BARS + 1) for _ in range(2)]
         self.op = [[0] * (MAX_BARS + 1) for _ in range(2)]
-        self.tok = [0] * (NTOK * MAX_PARTS)
+        self.tok = [0] * (NTOK * (MAX_PARTS + 1))
         self.stack = [0] * (MAX_BARS + 1)
         self.n = 0
         self.ops = 0                        # inner-loop work counter (model only)
@@ -156,13 +161,15 @@ class Packer:
 
     # -------------------------------------------------------------- driver
 
-    def start(self, bars: list, n: int, parts: int = 1, pre: int = 0) -> None:
+    def start(self, bars: list, n: int, parts: int = 1, pre: int = 0, n0: int = NTOK) -> None:
         for i in range(n):
             self.bars[i] = bars[i]
         self.n = n
-        self.parts = parts
+        self.parts = parts                  # part 0 included
         self.pre = pre                      # settings code 0..8
-        self.budget = BUDGET * parts        # token bits of all parts
+        self.n0 = n0                        # part 0's tokens
+        self.e0 = KEY_BITS + 3 * n0
+        self.budget = 3 * n0 + BUDGET * (parts - 1)    # token bits of all parts
         self.phase = 0                      # 0 copy rows (backward), 1 rhythm / SECT rows,
         self.p = n - 1                      # 2 key DP, 3 done
         self.k = 0
@@ -210,8 +217,8 @@ class Packer:
             self.row_max = self.ops - before
         return self.phase == 3
 
-    def run(self, bars: list, parts: int = 1, pre: int = 0) -> "Packer":
-        self.start(bars, len(bars), parts, pre)
+    def run(self, bars: list, parts: int = 1, pre: int = 0, n0: int = NTOK) -> "Packer":
+        self.start(bars, len(bars), parts, pre, n0)
         steps = 1
         while not self.step():
             steps += 1
@@ -382,7 +389,7 @@ class Packer:
         a = KEY_BITS
         for i in range(self.ntok):
             self.put_bits(a, self.tok[i], 3)
-            a = next_addr(a)
+            a = next_addr(a, self.e0)
 
     def put(self, t: int) -> None:
         self.tok[self.ntok] = t
@@ -437,11 +444,11 @@ END_DONE, END_OUT, END_CUT = 0, 1, 2  # unpack_end(): how the stream ended
 last_set = 0                          # unpack_end(): the stream's settings code
 
 
-def unpack(words: list, parts: int = 1) -> list:
-    return unpack_end(words, parts)[0]
+def unpack(words: list, parts: int = 1, n0: int = NTOK) -> list:
+    return unpack_end(words, parts, n0)[0]
 
 
-def unpack_end(words: list, parts: int = 1) -> tuple:
+def unpack_end(words: list, parts: int = 1, n0: int = NTOK) -> tuple:
     """Floppy words (4 x 32 bits per part, 106 used) -> (bar bytes, end).
     Mirrors songseq.unpack() in copy mode with SECT, junk included. end:
     END_DONE = END, zero tail or 128 bars; END_OUT = the tokens of all parts
@@ -454,7 +461,8 @@ def unpack_end(words: list, parts: int = 1) -> tuple:
     key = get_bits(words, 0, KEY_BITS)
     if key > 11:
         key = 0
-    ntok = NTOK * parts
+    ntok = n0 + NTOK * (parts - 1)
+    e0 = KEY_BITS + 3 * n0
     n = 0
     pc = 0
     a = KEY_BITS
@@ -474,7 +482,7 @@ def unpack_end(words: list, parts: int = 1) -> tuple:
         nonlocal pc, a
         t = get_bits(words, a, 3)
         pc += 1
-        a = next_addr(a)
+        a = next_addr(a, e0)
         return t
 
     st = tok()                              # settings: one token, or 7 + one more

@@ -18,16 +18,18 @@ MelodyBox, so a melody plays along in time.
   or to Randm (a random pattern for each run of bars with that rhythm,
   picked again every time the song comes to it). Bass and chords swing with the pattern's
   DrumBox beat.
-- **Saved in the patch** in the storage effects after SongBox: its
+- **Saved in the patch:** the song starts in SongBox's own knobs 4-9
+  (16 bits free, 24 or 32 while the song uses only two rhythms or only
+  Rhy1: a short song such as 8 bars, one chord each, needs no storage)
+  and goes on in the storage effects after SongBox: its
   [SndBank](../sndbank/README.md) and any [Floppy](../floppy/README.md)
-  up to the next effect that stores data (e.g. MelodyBox). The first
-  holds 106 bits (repeated bars and sections cost little); up to 4 hold
-  longer songs (102 bits more each). Without storage the song is not
-  saved; add an empty SndBank or Floppy after SongBox and the song you
-  wrote is kept and saved into it (Full if it doesn't fit). Best add the
-  storage before you start writing a song. An effect added later in a
-  slot before SongBox moves SongBox one slot, and an unsaved song is lost;
-  storage added later goes after SongBox.
+  up to the next effect that stores data (e.g. MelodyBox), 102 bits each
+  (repeated bars and sections cost little), up to 4. An edit that doesn't
+  fit still plays and can be edited on, but isn't saved: the knob names
+  warn (see Messages) until the song fits again, or add storage after
+  SongBox (same patch) and the song is saved into it. An effect added later in a
+  slot before SongBox moves SongBox one slot; storage added later goes
+  after SongBox.
 - **Drives DrumBox:** with [DrumBox](../drumbox/README.md) in the same
   patch, SongBox sets its beat, fills and tempo for each bar and starts and
   stops it with the song (MS pedals untested). After a patch change both
@@ -38,7 +40,7 @@ MelodyBox, so a melody plays along in time.
   starts again at the song's bar 1 each time the song loops (MS pedals
   untested).
 - **Tempo: Pedal or 40–250 BPM:** Pedal follows the pedal's own tempo (see
-  the Tempo knob).
+  MENU → TEMPO).
 - **Sounds:** SongBox sends the bass (MIDI channel 3) and the chords
   (channel 4) over the [MIDI bus](../common/midibus/README.md) to a
   SndBank in the patch, which plays them: any of its sounds for either part.
@@ -46,8 +48,9 @@ MelodyBox, so a melody plays along in time.
   50 = as designed): either can be turned off, or both (DrumBox keeps
   following). Without a SndBank SongBox plays a simple saw of its own
   ("Sw"; only the level is used).
-- **Song settings** (MENU): chords an octave up or down, a chord every
-  bar, half bar or beat.
+- **Settings** (MENU): the three rhythms' patterns, tempo, bass and
+  chords sounds, chords an octave up or down, a chord every bar, half bar
+  or beat.
 - **Footswitch on:** the song plays from bar 1, in a loop. **Off:** it stops.
 - The guitar passes through at full level, mixed with the sounds.
 
@@ -75,12 +78,7 @@ saving into SndBank. The sizes above are release 1.14.1's.)
 | 1 | Bar | MENU, 1–128, INFO | Bar to edit; MENU and INFO see below |
 | 1 | Chord | END, C–B, Cm–Bm, Drums, Rest | The bar's chord |
 | 1 | Rhthm | Rhy1, Rhy2, Rhy3 | The bar's rhythm |
-| 2 | Rhy1 | Randm, 149 patterns ([Patterns](#patterns)) | Pattern played by rhythm 1 |
-| 2 | Rhy2 | as Rhy1 | Pattern played by rhythm 2 |
-| 2 | Rhy3 | as Rhy1 | Pattern played by rhythm 3 |
-| 3 | Tempo | Pedal, 40–250 | Tempo in BPM, 1 BPM steps; Pedal = the pedal's tempo: G1on / G1Xon / B1on / B1Xon the BPM of the settings menu and the rhythm / looper; MS pedals the tap tempo / TEMPO setting; MIDISTOMP the MIDI clock's tempo while it runs. A driven DrumBox follows it (default Pedal) |
-| 3 | Bass | PB:00 – Pk:95 | Bass sound and level (default PB:70): the SndBank's sounds (PB = bass guitar, Tr = triangle bass, OJ = jazz organ, OR = rock organ, EP = electric piano, Mr = marimba, Kl = kalimba, Sy = synth, Pk = plucked synth). Level 00 (off) to 95 in steps of 5, 50 = unchanged. Turning goes through the levels of one sound (PB:00 … PB:95), then the next sound (Tr:00). A new sound plays from the next note. Without a SndBank: Sw:00 – Sw:95 (the own saw) |
-| 3 | Keys | PB:00 – Pk:95 | Chords sound and level (default OJ:70), as Bass |
+| 2–3 | Data | Data | Stored settings (set on MENU); locked: a turn springs back |
 
 ### Writing a song
 
@@ -97,10 +95,17 @@ saving into SndBank. The sizes above are release 1.14.1's.)
 
 "Chord" picks the option; the knob names spell its question and "Rhthm"
 gives the answer. OCTAVE and CH/BAR are saved with the song; on a patch
-change they go back to the saved values.
+change they go back to the saved values. TEMPO … RHY3 are kept in SongBox's
+own knobs 4-9 (Data) and saved with the patch.
 
 | Option | Question | Values |
 |---|---|---|
+| TEMPO | Song tempo is: | Pedal (default), 40–250: tempo in BPM, 1 BPM steps; Pedal = the pedal's tempo: G1on / G1Xon / B1on / B1Xon the BPM of the settings menu and the rhythm / looper; MS pedals the tap tempo / TEMPO setting (untested); MIDISTOMP the MIDI clock's tempo while it runs. A driven DrumBox follows it |
+| BASS | Bass sound is: | PB:00 – Pk:95: bass sound and level (default PB:70): the SndBank's sounds (PB = bass guitar, Tr = triangle bass, OJ = jazz organ, OR = rock organ, EP = electric piano, Mr = marimba, Kl = kalimba, Sy = synth, Pk = plucked synth). Level 00 (off) to 95 in steps of 5, 50 = unchanged. Turning goes through the levels of one sound (PB:00 … PB:95), then the next sound (Tr:00). A new sound plays from the next note. Without a SndBank: Sw:00 – Sw:95 (the own saw) |
+| KEYS | Keys sound is: | PB:00 – Pk:95: chords sound and level (default OJ:70), as BASS |
+| RHY1 | Rhy1 plays beat: | Randm, 149 patterns ([Patterns](#patterns)): the pattern played by rhythm 1 |
+| RHY2 | Rhy2 plays beat: | as RHY1, for rhythm 2 |
+| RHY3 | Rhy3 plays beat: | as RHY1, for rhythm 3 |
 | OCTAVE | Shift keys by: | -1, 0 (default), +1: the chords one octave down / up (the bass stays) |
 | CH/BAR | Chords per bar: | 1 (default), 2, 4: a song bar plays a whole bar, a half or a beat, for songs that change chords within a bar (still 4/4, not a time signature). Rhythms and DrumBox still run in whole bars: each drum bar plays the rhythm of its first song bar (a Rest there silences the drums for the whole bar; use Drums to keep them); a song that ends inside one rests up to its end |
 | TRIM | Trim after END? | NO, YES: after a 5 s countdown ("YES 5" … "YES 1") removes the first END and every bar after it, then shows DONE |
@@ -111,19 +116,25 @@ change they go back to the saved values.
 Read only. The first two knob names take turns, about 1.5 s each: the
 space left in the storage in bits ("Free:" "51") and the song's size
 ("Used:" "55"); both show "Pack" while saving. The third shows the playing
-bar ("B:12"). Each storage effect holds 102 bits (106 with one: 4 more for
-the song's key), so Used tells how many the song needs. Without storage
-"Can't save!" takes the place of Free. The values show the playing chord and,
+bar ("B:12"). SongBox's own knobs hold 16 to 32 bits (4 of them the
+song's key), each storage effect 102, so Used tells how many the song
+needs. The values show the playing chord and,
 after an arrow, the next one ("INFO" "Am" "→ G").
 
 ### Messages
 
-- **Full:** the edit doesn't fit into the storage present; the knobs jump
-  back. Add a Floppy after SongBox's SndBank or shorten the song.
-- **Flop?:** the song needs a storage effect that is missing; only CLEAR
-  works until it is back.
-- **Err:** the packed song failed to decode back to the edit three times;
-  the edit is refused (please report it).
+While the song in memory isn't saved, the three knob names on page 1
+(and MENU) take turns, about 1.5 s each, with a warning; the song plays
+and can be edited on, and the warning goes once an edit is saved again.
+A patch change or switching off loses the unsaved edits.
+
+- **Can't save: FULL!** the song doesn't fit into SongBox's knobs and the
+  storage present. Shorten it (or change a bar back), or add a Floppy
+  after SongBox's SndBank.
+- **Can't save: Flop?** the song needs a storage effect that is missing
+  (its saved stream goes on there); put it back, or CLEAR the song.
+- **Can't save: Err** the packed song failed to decode back to the edit
+  three times (please report it).
 
 ## Patterns
 
@@ -131,7 +142,7 @@ Each pattern is named after the DrumBox beat it plays (one for nearly
 every DrumBox style beat); a few variations play an existing beat with their own bass
 and chords (RkArp, Bald2, Funk3, Disc2, Bssa2, Blue2, and the arpeggios
 Arp8, Arp16, ArpSw). Defaults:
-Rhy1 Rock, Rhy2 Rk16b, Rhy3 Randm. Randm (knob value 0) picks any pattern. Notes are relative to each bar's chord: besides the
+Rhy1 Rock, Rhy2 Rk16b, Rhy3 Randm. Randm (value 0) picks any pattern. Notes are relative to each bar's chord: besides the
 triad, the bass can play the 3rd, 6th, 2nd and an approach note into the
 next chord, the keys sus4 / sus2 and the 9th, each only where it fits the
 song's key; the keys also play chords in root position, 1st or 2nd
@@ -297,15 +308,19 @@ and chords swing with it.
 
 - **Storage:** the song is packed into a bit stream (key + 3-bit tokens:
   OCTAVE and CH/BAR, 3 bits (6 for -1 or +1 with 4 chords per bar), then chord
-  degrees, rhythm changes, repeats, section copies) and written to the
-  storage effects' knob fields through [zmenu](../common/zmenu/README.md)
-  stream mode. SongBox finds the storage and the other storage users by
+  degrees, rhythm changes, repeats, section copies). Its start goes into
+  the free bits of SongBox's knobs 4-9: knob 8 above the Bass value (16
+  bits), and knob 5 / 6 while no bar uses rhythm 2 / 3 (their pattern is
+  then kept in memory only; a new bar with that rhythm takes the knob
+  back). The rest goes to the storage effects' knob fields through
+  [zmenu](../common/zmenu/README.md) stream mode. A patch saved by an
+  older SongBox keeps its song in the storage alone until the next edit. SongBox finds the storage and the other storage users by
   their [info blocks](../common/fxinfo/README.md) (data / user items) and
   publishes its own (user). The packer runs a few steps per audio call and
   checks that the stream decodes back to the song before writing it.
 - **Sound:** bass notes on MIDI channel 3, chords (three notes) on
   channel 4, sent over the [MIDI bus](../common/midibus/README.md); the
-  Bass / Keys knobs go as Program Change (sound) and CC 7 (level). SongBox
+  BASS / KEYS settings go as Program Change (sound) and CC 7 (level). SongBox
   sends a part only while a live sound source's info block lists its
   channel (a SndBank plays every sender), else the part plays on SongBox's
   own saw voice.

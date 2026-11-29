@@ -10,6 +10,9 @@
  * More Floppies (parts 1..SP_MAX_PARTS): the stream goes on, 34 tokens per
  * part; part q is words[4 q .. 4 q + 3], its first 4 bits the key (part 1)
  * or the part marker (extra copies, zmenu's; skipped here).
+ * Part 0 may be shorter (n0 tokens, n0 <= SP_NTOK; SongBox: its own knobs,
+ * then the Floppies as parts 1..): its tokens end at bit e0 = 4 + 3 n0, the
+ * next one is part 1's first; n0 = SP_NTOK is the plain Floppy layout.
  * Settings (SongBox MENU OCTAVE + CH/BAR, a code 0..8; 0 = defaults) first
  * in the stream: code 0..6 one token, 7 / 8 token 7 + 0 / 1 (7 + 2..7 read
  * as 0, free for later).
@@ -40,7 +43,7 @@
 #define SP_NTOK       34u               /* (106 - 4) / 3 tokens per part (Floppy) */
 #define SP_BUDGET     102u              /* token bits per part */
 #define SP_MAX_PARTS  4u                /* G1on chain of 5 = SongBox + 4 Floppies */
-#define SP_NWORDS     (4u * SP_MAX_PARTS)
+#define SP_NWORDS     (4u * (SP_MAX_PARTS + 1u))   /* + a short part 0 before them */
 #define SP_MAX_BARS   128u
 #define SP_COPY_MAX_N 64u
 #define SP_INF        0xFFFFu
@@ -92,7 +95,8 @@ static const struct { uint8_t rel_code[12], deg_ofs[7], deg_min[7]; } sp_tabs = 
 
 typedef struct {
     uint32_t n, phase, p, k, cur, best, bkey, bcost, ntok, bits, fits;
-    uint32_t parts, budget;             /* Floppies packed for, their token bits */
+    uint32_t parts, budget;             /* parts packed for (part 0 included), their token bits */
+    uint32_t n0, e0;                    /* part 0's tokens, the bit after them */
     uint32_t pre;                       /* settings code 0..8 */
     uint32_t words[SP_NWORDS];
     uint16_t cost[2][SP_MAX_BARS + 1u];
@@ -104,7 +108,7 @@ typedef struct {
     uint8_t copy[SP_MAX_BARS * SP_MAX_BARS];  /* [p * 128 + j - p - 1] = N, 0 = none */
     uint8_t run_n[SP_COPY_MAX_N + 1u];
     uint8_t sec_s[3], sec_e[3];
-    uint8_t tok[SP_NTOK * SP_MAX_PARTS];
+    uint8_t tok[SP_NTOK * (SP_MAX_PARTS + 1u)];
     uint8_t stack[SP_MAX_BARS + 1u];
 } SpPack;
 
@@ -117,12 +121,13 @@ static inline uint32_t sp_mod12(int x)
 }
 
 /* Bit address of the token after the one at a (parts 128 bits apart,
- * tokens in bits 4..105 of each). */
+ * tokens in bits 4..105 of each; part 0's end at e0). */
 SP_COLD(sp_next_addr)
-static inline uint32_t sp_next_addr(uint32_t a)
+static inline uint32_t sp_next_addr(uint32_t a, uint32_t e0)
 {
     a += 3u;
-    if ((a & 127u) == 106u) a += 26u;
+    if (a == e0) a = 128u + SP_KEY_BITS;
+    else if ((a & 127u) == 106u) a += 26u;
     return a;
 }
 
@@ -135,30 +140,39 @@ static inline uint32_t sp_words_hash(const uint32_t *w, uint32_t parts)
     return h;
 }
 
-SP_INLINE(sp_bar_bits)
-static inline uint32_t sp_bar_bits(uint32_t key, uint32_t b, uint32_t beat)
+/* Bar b's tokens (rhythm state before it: beat, 0..2) as a token word:
+ * the tokens 3 bits each from bit 0 (the first lowest), their bit count
+ * << 24 (see sp_putw). */
+SP_COLD(sp_bar_tok)
+static inline uint32_t sp_bar_tok(uint32_t key, uint32_t b, uint32_t beat)
 {
-    uint32_t ch = b & 31u, bits, code;
-    if (ch == SP_REST) return SP_BITS_REST;
-    bits = 3u;
-    if ((b >> 5) != beat) bits += SP_BITS_EV;
+    uint32_t ch = b & 31u, v = 0u, s = 0u, code, d;
+    if (ch == SP_REST) return (SP_EV | SP_E_FLAT << 3 | SP_REST_TOK << 6) | SP_BITS_REST << 24;
+    d = (b >> 5) + 3u - beat;
+    if (d >= 3u) d -= 3u;
+    if (d) { v = (SP_E_NEXT - 1u + d) << 3; s = SP_BITS_EV; }    /* EV NEXT / EV PREV */
     code = ch == SP_DRUMS ? SP_DRUMS_CODE : sp_rel_code[sp_mod12((int)(ch >> 1) - (int)key)];
-    if (code & 8u) bits += SP_BITS_EV;
-    if ((ch & 1u) != (code >> 4)) bits += SP_BITS_EV;
-    return bits;
+    if (code & 8u) { v |= SP_E_FLAT << (s + 3u); s += SP_BITS_EV; }
+    if ((ch & 1u) != (code >> 4)) { v |= SP_E_SWITCH << (s + 3u); s += SP_BITS_EV; }
+    v |= (code & 7u) << s;
+    return v | (s + 3u) << 24;
 }
+#define sp_bar_bits(key, b, beat) (sp_bar_tok((key), (b), (beat)) >> 24)
 
 /* ------------------------------------------------------------- driver */
 
 SP_INLINE(sp_start)
-static inline void sp_start(SpPack *P, const uint8_t *bars, uint32_t n, uint32_t parts, uint32_t pre)
+static inline void sp_start(SpPack *P, const uint8_t *bars, uint32_t n, uint32_t parts, uint32_t pre,
+                            uint32_t n0)
 {
     uint32_t i;
     for (i = 0u; i < n; ++i) P->bars[i] = bars[i];
     P->n = n;
     P->parts = parts;
     P->pre = pre;
-    P->budget = SP_BUDGET * parts;      /* token bits of all parts */
+    P->n0 = n0;
+    P->e0 = SP_KEY_BITS + 3u * n0;
+    P->budget = 3u * n0 + SP_BUDGET * (parts - 1u);    /* token bits of all parts */
     P->phase = 0u;                      /* 0 copy rows (backward), 1 rhythm / SECT rows, */
     P->p = n - 1u;                      /* 2 key DP, 3 done; p wraps to ~0 when n = 0 */
     P->k = 0u;
@@ -239,6 +253,13 @@ static inline void sp_relax(SpPack *P, uint32_t j, uint32_t c, uint32_t p, uint3
     }
 }
 
+/* sp_relax out of line, for the single sites (the copy loop keeps it inline) */
+SP_COLD(sp_relax_c)
+static inline void sp_relax_c(SpPack *P, uint32_t j, uint32_t c, uint32_t p, uint32_t op)
+{
+    sp_relax(P, j, c, p, op);
+}
+
 SP_INLINE(sp_dp_row)
 static inline void sp_dp_row(SpPack *P, uint32_t p)
 {
@@ -246,13 +267,13 @@ static inline void sp_dp_row(SpPack *P, uint32_t p)
     const uint8_t *row;
     if (c0 == SP_INF) return;
     beat = p > 0u ? P->rh[p - 1u] : 0u;
-    sp_relax(P, p + 1u, c0 + sp_bar_bits(P->k, P->bars[p], beat), p, SP_M_BAR << 8);
+    sp_relax_c(P, p + 1u, c0 + sp_bar_bits(P->k, P->bars[p], beat), p, SP_M_BAR << 8);
     if (p > 0u && p + 3u <= P->n && P->copy[p * SP_MAX_BARS + 2u] == 1u)
         /* copy table offset 3 holds N = 1 iff bars[p..p+2] == bars[p-1] */
-        sp_relax(P, p + 3u, c0 + SP_BITS_REP3, p, SP_M_REP3 << 8);
+        sp_relax_c(P, p + 3u, c0 + SP_BITS_REP3, p, SP_M_REP3 << 8);
     for (r = 0u; r < 3u; ++r) {
         ln = P->sect[p * 3u + r];
-        if (ln) sp_relax(P, p + ln, c0 + SP_BITS_SECT, p, SP_M_SECT << 8 | r);
+        if (ln) sp_relax_c(P, p + ln, c0 + SP_BITS_SECT, p, SP_M_SECT << 8 | r);
     }
     row = &P->copy[p * SP_MAX_BARS];
     for (i = 0u; i < P->n - p; ++i) {
@@ -275,10 +296,14 @@ static inline void sp_key_end(SpPack *P)
 
 /* ------------------------------------------------------------- tokens */
 
-SP_COLD(sp_put)
-static inline void sp_put(SpPack *P, uint32_t t)
+/* Tokens from a token word: bits 0..23 the tokens (the first lowest),
+ * bits 24.. their bit count. */
+SP_COLD(sp_putw)
+static inline void sp_putw(SpPack *P, uint32_t w)
 {
-    P->tok[P->ntok++] = (uint8_t)t;
+    uint32_t n;
+#pragma UNROLL(1)
+    for (n = w >> 24; n; n -= 3u, w >>= 3) P->tok[P->ntok++] = (uint8_t)(w & 7u);
 }
 
 SP_INLINE(sp_put_bits)
@@ -294,17 +319,13 @@ static inline void sp_emit(SpPack *P)
 {
     const uint8_t *frm;
     const uint16_t *op;
-    uint32_t sp = 0u, j, p, o, t, b, ch, beat, code, N, c, s, i, a;
-    int d;
+    uint32_t sp = 0u, j, p, o, t, N, c, s, i, a;
     P->fits = P->bcost != SP_INF;
     P->ntok = 0u;
     for (i = 0u; i < SP_NWORDS; ++i) P->words[i] = 0u;
     if (!P->fits) { P->bits = SP_INF; return; }
-    if (P->pre < SP_SET_ESC) {          /* settings first */
-        sp_put(P, P->pre);
-    } else {
-        sp_put(P, SP_SET_ESC); sp_put(P, P->pre - SP_SET_ESC);
-    }
+    sp_putw(P, P->pre < SP_SET_ESC ? P->pre | 3u << 24           /* settings first */
+                                   : (SP_SET_ESC | (P->pre - SP_SET_ESC) << 3) | 6u << 24);
     frm = P->frm[P->best];
     op = P->op[P->best];
     for (j = P->n; j > 0u; j = frm[j])  /* back pointers -> positions, last first */
@@ -315,39 +336,25 @@ static inline void sp_emit(SpPack *P)
         o = op[j];
         t = o >> 8;
         if (t == SP_M_BAR) {
-            b = P->bars[p];
-            ch = b & 31u;
-            if (ch == SP_REST) {
-                sp_put(P, SP_EV); sp_put(P, SP_E_FLAT); sp_put(P, SP_REST_TOK);
-            } else {
-                beat = p > 0u ? P->rh[p - 1u] : 0u;
-                d = (int)(b >> 5) - (int)beat;
-                if (d < 0) d += 3;
-                if (d == 1) { sp_put(P, SP_EV); sp_put(P, SP_E_NEXT); }
-                else if (d == 2) { sp_put(P, SP_EV); sp_put(P, SP_E_PREV); }
-                code = ch == SP_DRUMS ? SP_DRUMS_CODE : sp_rel_code[sp_mod12((int)(ch >> 1) - (int)P->bkey)];
-                if (code & 8u) { sp_put(P, SP_EV); sp_put(P, SP_E_FLAT); }
-                if ((ch & 1u) != (code >> 4)) { sp_put(P, SP_EV); sp_put(P, SP_E_SWITCH); }
-                sp_put(P, code & 7u);
-            }
+            o = sp_bar_tok(P->bkey, P->bars[p], p > 0u ? P->rh[p - 1u] : 0u);
         } else if (t == SP_M_REP3) {
-            sp_put(P, SP_EV); sp_put(P, SP_E_REP3);
+            o = (SP_EV | SP_E_REP3 << 3) | SP_BITS_REP3 << 24;
         } else if (t == SP_M_SECT) {
-            sp_put(P, SP_EV); sp_put(P, SP_E_SECT); sp_put(P, o & 7u);
-        } else {
+            o = (SP_EV | SP_E_SECT << 3 | (o & 7u) << 6) | SP_BITS_SECT << 24;
+        } else {                        /* EV COPY, N - 1 low 3 bits, high 3 bits, count - 1 */
             N = o & 255u;
             c = 0u;
             for (s = 0u; s < j - p; s += N) c++;    /* count = (j - p) / N */
-            sp_put(P, SP_EV); sp_put(P, SP_E_COPY);
-            sp_put(P, (N - 1u) & 7u); sp_put(P, (N - 1u) >> 3); sp_put(P, c - 1u);
+            o = (SP_EV | SP_E_COPY << 3 | (N - 1u) << 6 | (c - 1u) << 12) | SP_BITS_COPY << 24;
         }
+        sp_putw(P, o);
     }
     P->bits = SP_KEY_BITS + 3u * P->ntok;
     sp_put_bits(P->words, 0u, P->bkey);
     a = SP_KEY_BITS;
     for (i = 0u; i < P->ntok; ++i) {
         sp_put_bits(P->words, a, P->tok[i]);
-        a = sp_next_addr(a);
+        a = sp_next_addr(a, P->e0);
     }
 }
 
@@ -368,15 +375,16 @@ static inline uint32_t sp_step(SpPack *P)
             sp_sect_row(P, P->p);
             P->p++;
         } else {
-            P->phase = 2u;
-            sp_key_begin(P);
+            P->phase = 2u;              /* key ~0: no DP, the next step begins key 0 */
+            P->k = 0xFFFFFFFFu;
+            P->p = P->n;
         }
     } else if (P->phase == 2u) {
         if (P->p < P->n) {
             sp_dp_row(P, P->p);
             P->p++;
         } else {
-            sp_key_end(P);
+            if (P->k < 12u) sp_key_end(P);
             P->k++;
             if (P->k < 12u) sp_key_begin(P);
             else { P->phase = 3u; sp_emit(P); }
@@ -404,21 +412,31 @@ static inline uint32_t sp_append(uint8_t *out, uint8_t *rh, uint32_t n, uint32_t
     return n + 1u;
 }
 
-/* Next token (at bit address a, the pc-th): a and pc move on. */
-#define SP_TOK(t) do { (t) = sp_get_bits3(w, a); a = sp_next_addr(a); pc++; } while (0)
+/* Next token (the pc-th, from tk[]): pc moves on. */
+#define SP_TOK(t) ((t) = tk[pc++])
 
-/* Floppy words (106 bits in each of `parts` 4-word parts) -> bars in out[],
+/* Floppy words (106 bits in each of `parts` 4-word parts, part 0's n0
+ * tokens; read into tk[], SP_NTOK * (SP_MAX_PARTS + 1) bytes) -> bars in out[],
  * rhythm states in rh[]; returns the bar count | SP_END_* << 8 | settings
  * code << 16. Mirrors
  * songpack.unpack_end() / songseq.unpack(), junk included. */
 SP_INLINE(sp_unpack)
-static inline uint32_t sp_unpack(const uint32_t *w, uint8_t *out, uint8_t *rh, uint32_t parts)
+static inline uint32_t sp_unpack(const uint32_t *w, uint8_t *out, uint8_t *rh, uint32_t parts, uint32_t n0,
+                                 uint8_t *tk)
 {
     uint32_t key = w[0] & 15u, n = 0u, pc = 0u, beat = 0u, flat = 0u, sw = 0u, pend = 0u;
-    uint32_t ntok = SP_NTOK * parts, a = SP_KEY_BITS, fin = SP_END_OUT, set;
-    uint32_t t, e, r, d, root, minor, end, s, q, N, c, total, k;
+    uint32_t ntok = n0 + SP_NTOK * (parts - 1u), a = SP_KEY_BITS, fin = SP_END_OUT, set;
+    uint32_t e0 = SP_KEY_BITS + 3u * n0;
+    uint32_t t, e, r, d, root, minor, end, s, N, c, total, k;
     int i;
     if (key > 11u) key = 0u;
+    if (ntok > SP_NTOK * (SP_MAX_PARTS + 1u)) ntok = SP_NTOK * (SP_MAX_PARTS + 1u);
+#pragma UNROLL(1)
+    for (; pc < ntok; ++pc) {           /* all tokens first */
+        tk[pc] = (uint8_t)sp_get_bits3(w, a);
+        a = sp_next_addr(a, e0);
+    }
+    pc = 0u;
     SP_TOK(set);                        /* settings: one token, or 7 + one more */
     if (set == SP_SET_ESC) {
         SP_TOK(e);
@@ -444,6 +462,8 @@ static inline uint32_t sp_unpack(const uint32_t *w, uint8_t *out, uint8_t *rh, u
         SP_TOK(e);
         if (e == SP_E_END) { fin = SP_END_DONE; break; }
         pend = 1u;                      /* an event: until the next bar or block */
+        total = 0u;                     /* SECT / COPY / REP3: total bars, each the one N back */
+        N = 1u;
         if (e == SP_E_SECT) {
             if (pc >= ntok) { fin = SP_END_CUT; break; }
             SP_TOK(r);
@@ -453,10 +473,9 @@ static inline uint32_t sp_unpack(const uint32_t *w, uint8_t *out, uint8_t *rh, u
                 end = (uint32_t)i + 1u;
                 while (i >= 0 && rh[i] == r) i--;
                 s = (uint32_t)(i + 1);
-                for (q = s; q < end && n < SP_MAX_BARS; ++q) n = sp_append(out, rh, n, out[q]);
-                beat = rh[n - 1u];
+                N = n - s;
+                total = end - s;
             }
-            pend = 0u;
         } else if (e == SP_E_SWITCH) {
             sw ^= 1u;
         } else if (e == SP_E_FLAT) {
@@ -472,16 +491,13 @@ static inline uint32_t sp_unpack(const uint32_t *w, uint8_t *out, uint8_t *rh, u
             N |= c << 3;
             N += 1u;
             SP_TOK(c);
-            if (N <= n) {
-                total = N;
-                for (k = 0u; k < c; ++k) total += N;
-                for (k = 0u; k < total && n < SP_MAX_BARS; ++k) n = sp_append(out, rh, n, out[n - N]);
-                beat = rh[n - 1u];
-            }
-            pend = 0u;
+            if (N <= n) total = N * (c + 1u);
         } else if (e == SP_E_REP3) {
-            if (n > 0u)
-                for (k = 0u; k < 3u && n < SP_MAX_BARS; ++k) n = sp_append(out, rh, n, out[n - 1u]);
+            if (n > 0u) total = 3u;
+        }
+        if (e >= SP_E_REP3) {           /* REP3, COPY, SECT */
+            for (k = 0u; k < total && n < SP_MAX_BARS; ++k) n = sp_append(out, rh, n, out[n - N]);
+            if (total && e != SP_E_REP3) beat = rh[n - 1u];
             pend = 0u;
         }
     }

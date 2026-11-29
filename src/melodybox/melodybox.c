@@ -128,6 +128,11 @@
 #define ZM_MAGIC       0x4D425831u      /* "MBX1" */
 #define ZM_FLOPPY_FXID 530u             /* zmenu.h needs it; storage is found by fxinfo DATA items */
 #include "zmenu.h"
+#define MB_MSG_CALLED                   /* mb_out_msg: one called copy */
+/* the own port / info header: the area's end (checked at the entry) */
+#define MBX_AREA_END(d) (*(const volatile uint32_t *)(uintptr_t)((d) + 4u) & ~7u)
+#define MB_OWN_PORT(d)  (MBX_AREA_END(d) - MB_PORT)
+#define FI_OWN_HDR(d)   (MBX_AREA_END(d) - FI_TOP - FI_HDR)
 #include "midibus.h"
 #include "fxinfo.h"
 #ifdef CH_STAMP
@@ -1497,7 +1502,7 @@ void Fx_SFX_MeloBox(unsigned int *ctx)
             st->postWait = ZM_POST_GAP;
             if (fw) {
                 const ZmFw *t = &zm_fws[fw - 1u];
-                if (zm_visible(t, (uint32_t)ctx[0]) && zm_in_ram(t->event) && !(t->event & 3u)) {
+                if (zm_visible(t, (uint32_t)ctx[0])) {     /* (t->event: a table constant) */
                     uint32_t ev = ZM_U32(t->event);
                     if (zm_in_ram(ev) && !(ev & 3u))
                         ((zm_post_fn)t->post)((void *)(uintptr_t)ev, 0x01u);

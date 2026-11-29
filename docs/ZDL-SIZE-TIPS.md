@@ -37,6 +37,17 @@ nothing for alloc, because alloc is their sum.
   32-byte jump as the effect of your change. Change one thing at a time
   and keep what shrinks the file.
 - Make the feature work first; size work is a separate step.
+- Shared headers: measure every effect that includes them, before and
+  after each change. An effect that doesn't use the changed code must come
+  out byte-identical.
+- Bytes per source line of the inlined audio function (from the obj's
+  `.debug_line`) show which inlined blocks are big; per-function sizes come
+  from the `nm6x -n` addresses.
+- About 1 in 4 plausible cuts came out 0 or +32 bytes (fetch packets):
+  keep only what measures smaller.
+- After rewriting packer / unpacker logic without a host C compiler, check
+  old against new in a script model (same tokens; same unpack on random
+  and junk streams).
 
 ## 3. Compiler flags
 
@@ -52,6 +63,9 @@ nothing for alloc, because alloc is their sum.
   its `CODE_SECTION` pragma. Good for cold code (knob texts, rare
   checks) while the audio code keeps the file's level. AutoKnob 1.01: 7
   cold functions, 256 B less `.text`, back to 3 flash blocks.
+- With the whole file at `--opt_for_space=3`, a per-function
+  `FUNCTION_OPTIONS` -ms3 adds nothing. `--opt_level=3` gave the same bytes,
+  `--opt_level=1` 342 bytes more (SongBox).
 - After every build: no `DINT` / `RINT` in the `dis6x` output, only the
   descriptor undefined in `nm6x`, and `.fardata` as small as expected.
 
@@ -74,6 +88,17 @@ nothing for alloc, because alloc is their sum.
 | One knob per part (sound and level: value = sound × 20 + level) instead of a list of fixed chords + bass kits with a Volume knob | SongBox −128 B alloc in all, with the divide below (48 kits and their names → 7 + 5 sounds); every pairing available | works (B1Xon 1.30) |
 | Divide by a small constant as multiply + shift: `(v * 205) >> 12` = v / 20 for every knob value (the generator asserts it over the range), instead of a subtract loop (no integer `/`) | −32 B alloc | works (B1Xon 1.30) |
 | A scan spread over calls (one slot per call, for CPU peaks) with each slot's result updated in place in the existing masks, instead of collecting the slots in extra state fields and taking them over after the last slot | SongBox: collecting +128 B alloc (over the load limit), in place +96 B (fits); MelodyBox +0 (same 32-B packets) | built, not on the pedal yet |
+| One out-of-line wrapper per library function inlined at several sites (SongBox `ss_msg` for midibus' `mb_out_msg` x4; `sp_relax_c` for the 3 single `sp_relax` sites, the hot copy loop keeps it inline) | -352 / -192 alloc | built |
+| Several small emits as one word (tokens 3 bits each from bit 0, count << 24) through one out-of-line put (`sp_bar_tok` + `sp_putw`) | -64 | built |
+| No zero stores after a full state clear (cl6x keeps each store: the clear goes through a volatile pointer) | -192 | built |
+| One number writer shared by two text functions (`ss_num`) | -288 | built |
+| Library hooks for an address the caller already checked (`MB_OWN_PORT`, `FI_OWN_HDR`) instead of the library's own checks | -192 | built |
+| A ternary chain of maxima as a 10-byte table in the const struct | -80 | built |
+| Same-shape blocks as a loop over state slots (key tones into `pnote[0..2]`; SECT / COPY / REP3 as one copy loop; one `sp_key_begin` site) | -160 / -96 / -96 | built |
+| Library function inlined at several sites, made optional out of line by a define before the include (`MB_MSG_CALLED` in midibus.h) | MelodyBox -416, SongBox -32 vs its own wrapper | built |
+| RAM / alignment checks on per-OS table constants dropped (the fingerprint check already vouches for them; pointers read at run time still checked) | SongBox -96 with an unused struct field (`ZmStream.pmap`) | built |
+| Unused struct fields and their stores (find them by grep over every user) | part of the above | built |
+| Not every arithmetic trick pays: multiply-shift for a loop divide +32, a merged two-branch loop +32, a shared slot finder 0 (fetch packets) | | measured |
 | Splitting one periodic block into two calls (look 1 / look 2) with the firmware check moved out: each branch indexes the per-firmware table again | SndBank +224 B alloc, absolute relocations 14 -> 18: keep one table-row pointer for both branches when size matters | works (probe) |
 
 Notes:

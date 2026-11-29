@@ -65,6 +65,8 @@
 #define ZM_FLOPPY_FXID 530u             /* unused (no Floppy access) */
 #include "zmenu.h"
 #include "midibus.h"
+/* the own info header: the area's end (checked at the entry) */
+#define FI_OWN_HDR(d) ((*(const volatile uint32_t *)(uintptr_t)((d) + 4u) & ~7u) - FI_TOP - FI_HDR)
 #include "fxinfo.h"
 #ifdef CH_STAMP
 #include "chainmeter.h"                 /* chain meter stamp, probe builds only */

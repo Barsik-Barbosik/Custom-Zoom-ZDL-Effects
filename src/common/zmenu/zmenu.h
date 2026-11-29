@@ -548,7 +548,6 @@ typedef struct {
     uint32_t slot, fw, fslot;           /* own slot, ZM_FW_*, part 1's slot */
     uint32_t pslot[ZM_S_PARTS];         /* slot of part q, ZM_NOSLOT = missing */
     uint32_t nparts, gap;               /* parts 1..nparts present; a part after a missing one */
-    uint32_t pmap;                      /* pslot[q] & 15 in nibble q (changes = redraw) */
     uint32_t posts, postWait;
     uint32_t fcol[ZM_S_PARTS][9];       /* each part's columns as last read / written */
     uint32_t fwx;                       /* ~fw: fw is checked again when it doesn't match */
@@ -665,10 +664,8 @@ static inline uint32_t zm_s_poll(ZmStream *z, unsigned int *ctx)
     z->fslot = z->pslot[0];
     z->nparts = 0u;
     z->gap = 0u;
-    z->pmap = 0u;
     for (q = 0u; q < ZM_S_PARTS; ++q) {
         s = z->pslot[q];
-        z->pmap |= (s & 15u) << (4u * q);
         if (s == ZM_NOSLOT) {
             if (z->fcol[q][0] != ZM_NOCOL) { z->fcol[q][0] = ZM_NOCOL; dirty = 1u; }
             continue;
@@ -763,7 +760,7 @@ static inline void zm_s_post(ZmStream *z)
     if (z->postWait) { z->postWait--; return; }
     z->posts--;
     z->postWait = ZM_POST_GAP;
-    if (t && zm_visible(t, z->slot) && zm_in_ram(t->event) && !(t->event & 3u)) {
+    if (t && zm_visible(t, z->slot)) {  /* (t->event: a table constant) */
         uint32_t ev = ZM_U32(t->event);
         if (zm_in_ram(ev) && !(ev & 3u))
             ((zm_post_fn)t->post)((void *)(uintptr_t)ev, 0x01u);

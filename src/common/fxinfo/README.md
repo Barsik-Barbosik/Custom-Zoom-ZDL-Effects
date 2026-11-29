@@ -115,3 +115,9 @@ if (a && ((const volatile FiHdr *)a)->hb != last_hb[s])
 The functions are force-inlined, use no stack arrays, divides or globals
 (the ZDL code rules). Call the reader from cold code (`.text`): it is a few
 hundred bytes.
+
+Size option: an effect that has already checked its area at the entry can
+define `FI_OWN_HDR(d)` before the include (the own header from the area
+descriptor at `d`, for example `((*(const volatile uint32_t *)((d) + 4) &
+~7u) - FI_TOP - FI_HDR)`); `fi_publish` then skips `fi_hdr_at`'s checks
+(SndBank -128 B).

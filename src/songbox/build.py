@@ -35,11 +35,13 @@ SONG = HERE / "packer"
 sys.path.insert(0, str(PROJECT / "build"))
 sys.path.insert(0, str(SONG))
 sys.path.insert(0, str(HERE / "patterns"))          # song_patterns.py, patterns.json
+sys.path.insert(0, str(ZMENU))                      # zmenu_gen (field widths)
 
 from screen_image import Canvas  # noqa: E402
 from zdl_build import compile_c, encode_rle, link_common  # noqa: E402
 import songpack as sp  # noqa: E402
 import songseq as ref  # noqa: E402
+from zmenu_gen import FLOPPY_MAXES  # noqa: E402
 
 GID = 7
 SPACE = 3                                               # --opt_for_space (DrumBox: 3, works)
@@ -59,9 +61,10 @@ LEVELS = 20                     # value = sound * LEVELS + level (00..95 shown, 
 BASS_DEFAULT = 0 * LEVELS + 14
 KEYS_DEFAULT = 2 * LEVELS + 14
 
-KNOBS = [  # name, max, default
+KNOBS = [  # name, max, default (knobs 4-9: the settings, stored in Data knobs; max = the MENU value's)
     ("Bar", 129, 1),  # 129: STATUS after 128 bars
-    ("Chord", 26, 0), ("Rhthm", 2, 0),                  # Chord: END, 24 chords, Drums, Rest
+    ("Chord", 26, 0), ("Rhthm", 211, 0),                # Chord: END, 24 chords, Drums, Rest; Rhthm: run-time max
+                                                        # (2 on bars, a setting's on MENU; 211 = Tempo's law)
     ("Rhy1", len(PATTERNS), DEFAULTS["Rhy1"]), ("Rhy2", len(PATTERNS), DEFAULTS["Rhy2"]),
     ("Rhy3", len(PATTERNS), DEFAULTS["Rhy3"]),           # 0 Randm, 1.. patterns (patterns.json)
     ("Tempo", 211, 0),  # 0 Pedal (default), 1..211 = 40..250 BPM (max 211: APanDLY law, unclamped)
@@ -303,6 +306,8 @@ def main() -> None:
     write_drums(HERE / "songbox_drums.h")                # DrumBox control
     obj = HERE / "songbox.obj"
     defines = ["SS_PROBE=1"] if "--probe" in sys.argv else []   # never for dist/: needs --out
+    # Rhy2 / Rhy3 defaults: a free rhythm's value (its knob holds song bits, songbox.c SS_OWN_F)
+    defines += [f"SS_RHY2_DEF={DEFAULTS['Rhy2']}u", f"SS_RHY3_DEF={DEFAULTS['Rhy3']}u"]
     if "--x2" in sys.argv:
         defines.append("SS_X2=1")
     if "--x3" in sys.argv:
@@ -320,9 +325,15 @@ def main() -> None:
                                                PROJECT / "src" / "common" / "fxinfo"],
               defines=defines, space=SPACE)
     params = [dict(name=n, type="knob", max=mx, default=d, scale="enum", audio_min=0.0,
-                   audio_max=float(mx), audio_default=float(d), getstr=f"GetString_Ss{i + 1}",
-                   **({"flags": 0} if n == "Tempo" else {}))   # plain knob: no tempo flag (no MS tap button)
-              for i, (n, mx, d) in enumerate(KNOBS)]
+                   audio_max=float(mx), audio_default=float(d), getstr=f"GetString_Ss{i + 1}")
+              for i, (n, mx, d) in enumerate(KNOBS[:3])]
+    # knobs 4-9: locked storage at the patch field widths (8, 8, 8, 8, 27, 8), the
+    # settings Rhy1..3, Tempo, Bass, Keys in their low 8 bits (defaults as before);
+    # names and texts "Data" (one shared getstr)
+    params += [{"name": "Data", "type": "knob", "max": (1 << w) - 1, "default": KNOBS[3 + k][2],
+                "store": True, "scale": "enum", "audio_min": 0.0, "audio_max": 100.0, "audio_default": 0.0,
+                "edit": "Ss_LockEdit", "getstr": "GetString_SsData"}
+               for k, w in enumerate(FLOPPY_MAXES[3:])]
     link(LinkerConfig(
         effect_name="SongBox",
         audio_func_name="Fx_SFX_SongBox",

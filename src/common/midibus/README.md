@@ -201,6 +201,13 @@ pointers held in locals. With a cast at the call (for example dropping
 line in `.text`, called from `.audio`. Check the disassembly for calls and
 `ADDKPC`.
 
+Size options, defined before the include:
+
+| Define | Effect |
+|---|---|
+| `MB_MSG_CALLED` | one called copy of `mb_out_msg` in `.text` instead of one inlined copy per call site (SongBox, MelodyBox: 4 sites, -352 / -416 B) |
+| `MB_OWN_PORT(d)` | the own port address from the area descriptor at `d`, for an effect that has already checked its area at the entry (then `mb_out_tick` skips `mb_port_at`'s checks); for example `((*(const volatile uint32_t *)((d) + 4) & ~7u) - MB_PORT)` |
+
 ## Cost
 
 Measured on the B1Xon 1.30 (cycles per audio call, mean; one call is

@@ -68,6 +68,13 @@
 #define MB_DO_PRAGMA(x) _Pragma(#x)
 #define MB_EXPAND_PRAGMA(x) MB_DO_PRAGMA(x)
 #define MB_INLINE(f) MB_EXPAND_PRAGMA(FUNC_ALWAYS_INLINE(f))
+/* MB_MSG_CALLED defined before the include: one called copy of mb_out_msg
+ * in .text (for effects that send from several places), else inlined */
+#ifdef MB_MSG_CALLED
+#define MB_MSG_FN(f) MB_EXPAND_PRAGMA(FUNC_CANNOT_INLINE(f)) MB_EXPAND_PRAGMA(CODE_SECTION(f, ".text"))     MB_EXPAND_PRAGMA(FUNC_INTERRUPT_THRESHOLD(f, 1))
+#else
+#define MB_MSG_FN(f) MB_INLINE(f)
+#endif
 
 #define MB_PMAGIC  0x4944494Du          /* "MIDI" (port magic) */
 #define MB_VERSION 2u                   /* 2: seal word (1: probes only) */
@@ -143,6 +150,12 @@ static inline uint32_t mb_port_at(uint32_t d)
 
 /* ---- sender ---- */
 
+/* The own port for mb_out_tick; an effect that has checked its area
+ * itself can define MB_OWN_PORT(d) before the include (no second check). */
+#ifndef MB_OWN_PORT
+#define MB_OWN_PORT(d) mb_port_at(d)
+#endif
+
 /* Once per audio call, before any mb_out_*: every MB_SCAN calls (and after
  * a move) finds the own port and sets it up when it is not this effect's
  * (fresh area, leftovers); every call the heartbeat and this call's
@@ -153,7 +166,7 @@ static inline volatile MbPort *mb_out_tick(MbOut *o, const unsigned int *ctx, ui
     uint32_t d3 = (uint32_t)ctx[3];
     volatile MbPort *p;
     if (d3 != o->key || !o->scan) {
-        uint32_t a = mb_port_at(d3);
+        uint32_t a = MB_OWN_PORT(d3);
         uint32_t info = MB_VERSION | flags << 8 | ((uint32_t)ctx[0] & 255u) << 16;
         o->key = d3;
         o->scan = MB_SCAN;
@@ -209,7 +222,7 @@ static inline uint32_t mb_out_raw(MbOut *o, uint32_t b)
 /* One whole message: channel message (2 or 3 bytes by status) or real-time
  * (1 byte). 1 = written, 0 = no room this call or not supported (0xF0..
  * 0xF7). Data bytes are masked to 7 bits. */
-MB_INLINE(mb_out_msg)
+MB_MSG_FN(mb_out_msg)
 static inline uint32_t mb_out_msg(MbOut *o, uint32_t st, uint32_t d1, uint32_t d2)
 {
     volatile MbPort *p = (volatile MbPort *)(uintptr_t)o->port;

@@ -1288,10 +1288,10 @@ void DB_AUDIO_FUNC(unsigned int *ctx)
     }
 
 #ifdef DB_FOLLOW
-    /* synced: _READY (kit rendered, cache checked) into the own Tempo word,
+    /* synced or driven: _READY (kit rendered, cache checked) into the own Tempo word,
      * only while the own slot's record holds DrumBox (being replaced: the
      * row is the next effect's) */
-    if (fSync) {
+    if (fSync | st->fDrv) {             /* driven (SongBox waits for it before a start) too */
         uint32_t slot = (uint32_t)ctx[0];
         uint32_t r = (st->rLane >= DB_NUM_LANES && !st->ckWait) ? DB_SYNC_READY : 0u;
         if ((sw & DB_SYNC_READY) != r

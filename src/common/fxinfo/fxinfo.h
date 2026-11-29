@@ -96,13 +96,19 @@ static inline uint32_t fi_hdr_at(uint32_t d)
 
 /* ---- writer ---- */
 
+/* The own header for fi_publish; an effect that has checked its area
+ * itself can define FI_OWN_HDR(d) before the include (no second check). */
+#ifndef FI_OWN_HDR
+#define FI_OWN_HDR(d) fi_hdr_at(d)
+#endif
+
 /* Publish the record rec (n words) in the own area: rewritten when the
  * block is not this record, the heartbeat counted. Returns 1 when
  * published, 0 when there is no usable area. */
 FI_INLINE(fi_publish)
 static inline uint32_t fi_publish(const unsigned int *ctx, const uint32_t *rec, uint32_t n)
 {
-    uint32_t a = fi_hdr_at((uint32_t)ctx[3]), meta, sum, same, i;
+    uint32_t a = FI_OWN_HDR((uint32_t)ctx[3]), meta, sum, same, i;
     volatile FiHdr *h;
     volatile uint32_t *r;
     if (!a || n > FI_MAXREC / 4u) return 0u;
