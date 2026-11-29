@@ -16,8 +16,8 @@
  * 2..38 = C2..C5); on a scroll it jumps to the new step's value. Knob
  * texts: knob 1 "TRK1" / "TRK2", knob 2 its own name, knob 3 "SCRLL".
  *
- * MENU (as SongBox's): knob 2 picks the option (text TEMPO, LENGTH, GRID,
- * SOUND1, SOUND2), the knob names spell its question, knob 3 gives the
+ * MENU (as SongBox's): knob 2 picks the option (text TEMPO, SOUND1, SOUND2,
+ * LENGTH, GRID, CLEAR: YES counts down 5 s, then both tracks are emptied), the knob names spell its question, knob 3 gives the
  * answer: TEMPO Pedal (0, default: the pedal's tempo) or 40..250 BPM (39 +
  * value), LENGTH 16 / 32 / 64 / 128 steps and GRID 1/16 or 1/8 (a step's
  * length in playback) for both tracks, SOUND1 / SOUND2 the sound source's
@@ -156,7 +156,7 @@
 #ifdef MB_FULLWHY
 #define MB_MAGIC  0x4D425858u           /* "MBXX": the FULL-reason test build's layout */
 #else
-#define MB_MAGIC  0x4D42584Du           /* "MBXM"; new value on any state layout change */
+#define MB_MAGIC  0x4D42584Fu           /* "MBXO"; new value on any state layout change */
 #endif
 #endif
 #define MB_NKNOB  3u                    /* knobs showing items */
@@ -170,15 +170,19 @@
 #define MB_MAXVAL 38u                   /* knob 2 build max: 0 rest, 1 hold, 2..38 notes */
 #define MB_REST   0u
 #define MB_HOLD   1u
-#define MB_NOPT   5u                    /* MENU options: */
+#define MB_NOPT   6u                    /* MENU options: */
 #define MB_O_TEMPO 0u                   /* TEMPO: 0 Pedal, else 39 + value BPM (40..250) */
-#define MB_O_LEN  1u                    /* LENGTH: n = 16 << value (both tracks) */
-#define MB_O_GRID 2u                    /* GRID: 0 = 1/16, 1 = 1/8 (both tracks) */
-#define MB_O_SND  3u                    /* SOUND1, SOUND2: track 1 / 2's bus sound value */
+#define MB_O_SND  1u                    /* SOUND1, SOUND2: track 1 / 2's bus sound value */
+#define MB_O_LEN  3u                    /* LENGTH: n = 16 << value (both tracks) */
+#define MB_O_GRID 4u                    /* GRID: 0 = 1/16, 1 = 1/8 (both tracks) */
+#define MB_O_CLEAR 5u                   /* CLEAR: 0 NO, 1 YES (countdown, then both tracks empty; the value stays 0) */
+#define MB_ISSND(o) ((o) - MB_O_SND < 2u)   /* option o is SOUND1 / SOUND2 */
+#define MB_CLR_SEC 5513u                /* audio calls per second (44100 / 8) */
+#define MB_CLR_N   5u                   /* CLEAR: "YES 5" .. "YES 1", then cleared */
 #define MB_LEVELS 20u                   /* sound value = sound * MB_LEVELS + level (as SongBox's Bass) */
 #define MB_SND_DEF 10u                  /* PB at level 10 (shown 50, x1) */
 #define MB_SND_X   MB_SND_DEF           /* stored sound value = value ^ MB_SND_X (zeros: the default) */
-#define MB_OMAX(o) ((o) == MB_O_TEMPO ? MP_TEMPO_MAX : (o) == MB_O_LEN ? 3u : (o) == MB_O_GRID ? 1u \
+#define MB_OMAX(o) ((o) == MB_O_TEMPO ? MP_TEMPO_MAX : (o) == MB_O_LEN ? 3u : (o) >= MB_O_GRID ? 1u /* GRID, CLEAR */ \
                     : MB_MAXSND * MB_LEVELS - 1u)
 #define MB_MAXSND 25u                   /* sounds used of a sound list (a stored sound value has 9 bits) */
 #define MB_FXID   519u                  /* own effect id (mirrors FXID in build.py) */
@@ -242,7 +246,8 @@ typedef struct {
     uint8_t nmc[MB_NKNOB][8];           /* knob names as written into the descriptor */
     uint32_t mode;                      /* 0 MENU, 1 TRK1, 2 TRK2 (3: jump to MENU's values) */
     uint32_t off, edit, k3;             /* scroll offset; knob 2 / knob 3 values as last seen */
-    uint32_t opt, ov[MB_NOPT];          /* MENU option shown; values: tempo, length code, grid, sounds */
+    uint32_t opt, ov[MB_NOPT];          /* MENU option shown; values: tempo, sounds, length code, grid, clear */
+    uint32_t clr, clrc, cdone;          /* CLEAR countdown: seconds left (shown), calls left of this second; DONE shown until touched */
     uint8_t  grid[MB_NTRK][MB_MAXN];    /* step values per track: 0 rest, 1 hold, 2 + pitch */
     uint32_t play, step, len;           /* playing, step 0.., loop length in steps */
     float    ph;                        /* position in the step, 0..1 */
@@ -279,7 +284,7 @@ typedef struct {
     uint32_t unset, settle;             /* the poll saw rows unlike their records; polls left of the settle window */
     uint32_t pslot[MP_MAXPARTS];        /* slot of part q (part 0: the own) */
     uint32_t rw[MB_NW], pw[MB_NW], cw[MB_NW];  /* storage words: this poll, the previous, last loaded / saved */
-    uint32_t sov[3];                    /* TEMPO, LENGTH, GRID as last saved (= ov[0..2]) */
+    uint32_t sov[3];                    /* TEMPO, LENGTH, GRID as last saved (= ov[0], ov[3], ov[4]) */
     uint32_t dslot, dt, dwait;          /* DrumBox: slot (MB_NOSLOT none); MB_DB_T, MB_DB_R as last written; calls waited */
     uint32_t sbslot, sbw, sbage;        /* SongBox: slot (MB_NOSLOT none), its last clock word, calls since */
     uint8_t  sgrid[MB_NTRK][MB_MAXN];   /* the grids as last saved (a refused edit goes back) */
@@ -332,25 +337,28 @@ static const char mb_letter[13] = ".CCDDEFFGGAAB";
  * knob). */
 #define MB_S_MODE   0u                  /* MENU, TRK1, TRK2 */
 #define MB_S_SCRLL   3u
-#define MB_S_OPT    4u                  /* TEMPO, LENGTH, GRID, SOUND1, SOUND2 */
-#define MB_S_PEDAL  9u                  /* TEMPO 0 (the others: the BPM digits) */
-#define MB_S_LEN    10u                 /* 16 .. 128 */
-#define MB_S_GRID   14u                 /* 1/16, 1/8 */
-#define MB_S_Q      16u                 /* 3 words per option */
-#define MB_S_FULL   31u                 /* an edit refused: the names of knobs 1, 2, 3 */
-#define MB_S_SAW    34u                 /* SOUND without a sound list: the own voice */
+#define MB_S_OPT    4u                  /* TEMPO, SOUND1, SOUND2, LENGTH, GRID, CLEAR */
+#define MB_S_PEDAL  10u                 /* TEMPO 0 (the others: the BPM digits) */
+#define MB_S_NO     11u                 /* CLEAR: NO, YES, DONE */
+#define MB_S_LEN    14u                 /* 16 .. 128 */
+#define MB_S_GRID   18u                 /* 1/16, 1/8 */
+#define MB_S_Q      20u                 /* 3 words per option */
+#define MB_S_FULL   38u                 /* an edit refused: the names of knobs 1, 2, 3 */
+#define MB_S_SAW    41u                 /* SOUND without a sound list: the own voice */
 #define MB_VBASE(o) ((o) == MB_O_LEN ? MB_S_LEN : MB_S_GRID)
 static const char mb_strs[] =
     "MENU \0" "TRK1\0" "TRK2\0" "SCRLL\0"    /* "MENU ": room for a 6-character option beside it (MS) */
-    "TEMPO\0" "LENGTH\0" "GRID\0" "SOUND1\0" "SOUND2\0"
+    "TEMPO\0" "SOUND1\0" "SOUND2\0" "LENGTH\0" "GRID\0" "CLEAR\0"
     "Pedal\0"
+    "NO\0" "YES\0" "DONE\0"
     "16\0" "32\0" "64\0" "128\0"
     "1/16\0" "1/8\0"
     "Song\0" "tempo\0" "is:\0"          /* TEMPO */
-    "Steps\0" "in\0" "song:\0"          /* LENGTH */
-    "Step\0" "grid\0" "is:\0"           /* GRID */
     "Trk1\0" "sound\0" "is:\0"          /* SOUND1 */
     "Trk2\0" "sound\0" "is:\0"          /* SOUND2 */
+    "Steps\0" "in\0" "song:\0"          /* LENGTH */
+    "Step\0" "grid\0" "is:\0"           /* GRID */
+    "Clear\0" "the\0" "song?\0"         /* CLEAR */
     "Can't\0" "save:\0" "FULL!\0"      /* an edit refused (doesn't fit the storage) */
     "Sw\0"
 #ifdef MB_FULLWHY
@@ -379,7 +387,7 @@ static inline uint32_t mb_lvl(uint32_t v)
 
 /* SOUND1 / SOUND2 with no sound list: one sound, the own voice ("Sw");
  * knob 3 sets only the level, the sound part is kept for the list. */
-#define MB_OWNSND(st, o) ((o) >= MB_O_SND && !(st)->src)
+#define MB_OWNSND(st, o) (MB_ISSND(o) && !(st)->src)
 
 /* MENU option o: knob 3's value (max 0) or its max (max 1). Out of line:
  * four calls from the knob code. */
@@ -389,7 +397,7 @@ static uint32_t mb_o3(const volatile MbState *st, uint32_t o, uint32_t max)
 {
     if (MB_OWNSND(st, o)) return max ? MB_LEVELS - 1u : mb_lvl(st->ov[o]);
     if (!max) return st->ov[o];
-    return o >= MB_O_SND ? st->src * MB_LEVELS - 1u : MB_OMAX(o);
+    return MB_ISSND(o) ? st->src * MB_LEVELS - 1u : MB_OMAX(o);
 }
 
 /* Send one note event (note 0 = off) of track t: while a sound source
@@ -575,9 +583,10 @@ static void mb_keep(volatile MbState *st, uint32_t back)
             else st->sgrid[k][i] = st->grid[k][i];
         }
 #pragma UNROLL(1)
-    for (i = 0u; i < 3u; i++) {         /* TEMPO, LENGTH, GRID */
-        if (back) st->ov[i] = st->sov[i];
-        else st->sov[i] = st->ov[i];
+    for (i = 0u; i < 3u; i++) {         /* TEMPO, LENGTH, GRID (options 0, 3, 4) */
+        k = i ? i + 2u : 0u;
+        if (back) st->ov[k] = st->sov[i];
+        else st->sov[i] = st->ov[k];
     }
 }
 
@@ -777,7 +786,7 @@ static void mb_slist(volatile MbState *st, uint32_t d3, uint32_t me, uint32_t s,
     if (n != st->src) chg = 1u;
     st->src = n;
     if (last) st->psent[0] = st->psent[1] = ~0u;    /* the SOUNDs again (the source may have restarted) */
-    if (chg && !st->mode && st->opt >= MB_O_SND) {
+    if (chg && !st->mode && MB_ISSND(st->opt)) {
         st->mode = 3u;
         st->posts = ZM_POSTS;
         st->postWait = 0u;
@@ -1112,11 +1121,32 @@ void Fx_SFX_MeloBox(unsigned int *ctx)
     }
 #endif
 
+    if (st->clr && --st->clrc == 0u) {
+        /* CLEAR's countdown: the next second (redraw the digit) */
+        st->clrc = MB_CLR_SEC;
+        st->posts = ZM_POSTS;
+        st->postWait = 0u;
+        if (--st->clr == 0u) {
+            /* ran out: both tracks empty (saved like an edit), DONE; knob 3
+             * jumps to NO (ov[MB_O_CLEAR], always 0) by the mode jump below */
+#pragma UNROLL(1)
+            for (i = 0u; i < MB_MAXN; i++) {
+                st->grid[0][i] = MB_REST;
+                st->grid[1][i] = MB_REST;
+            }
+            st->cdone = 1u;
+            MB_EDITED(st);
+            st->mode = 3u;
+        }
+    }
+
     if (mode != st->mode) {
         /* another mode: knobs 2 and 3 jump to its values (a track: the
          * shown step's value, the scroll offset) */
         uint32_t v2, v3;
         st->mode = mode;
+        st->clr = 0u;                   /* CLEAR stopped (knob 3 jumps to NO) */
+        if (mode) st->cdone = 0u;       /* (MENU: DONE stays after the countdown's own jump) */
         if (!mode) {
             v2 = st->opt;
             v3 = mb_o3(st, st->opt, 0u);
@@ -1133,6 +1163,8 @@ void Fx_SFX_MeloBox(unsigned int *ctx)
             /* MENU: another option; knob 3 jumps to its value */
             st->edit = r2;
             st->opt = r2 >= MB_NOPT ? MB_NOPT - 1u : r2;
+            st->clr = 0u;               /* CLEAR: stopped, back to NO */
+            st->cdone = 0u;
             x = mb_o3(st, st->opt, 0u);
             MB_JUMP(MB_SCRLL, x, r3);
             st->k3 = r3;
@@ -1146,8 +1178,18 @@ void Fx_SFX_MeloBox(unsigned int *ctx)
             n = 16u << st->ov[MB_O_LEN];
             if (st->off >= n) st->off = n - 1u;
 #ifndef MB_SELFTEST
-            if (st->opt >= MB_O_SND) st->snd = 1u;  /* written straight into the own part */
-            else MB_EDITED(st);
+            if (MB_ISSND(st->opt)) st->snd = 1u;  /* written straight into the own part */
+            else if (st->opt == MB_O_CLEAR) {     /* YES starts the countdown, NO stops it */
+                st->ov[MB_O_CLEAR] = 0u;          /* (a jump to CLEAR: NO) */
+                st->cdone = 0u;
+                if (!x) st->clr = 0u;
+                else if (!st->clr) {      /* "YES 5" (redraw) */
+                    st->clr = MB_CLR_N;
+                    st->clrc = MB_CLR_SEC;
+                    st->posts = ZM_POSTS;
+                    st->postWait = 0u;
+                }
+            } else MB_EDITED(st);
 #endif
         }
     } else {
@@ -1293,7 +1335,7 @@ void Fx_SFX_MeloBox(unsigned int *ctx)
         st->posts = ZM_POSTS;
         st->postWait = 0u;
     }
-    MB_PART(5);                         /* (probe: knob names) */
+    MB_PART(5);                        /* (probe: knob names) */
 
 #ifdef MB_SELFTEST
     /* self-test: decoder, one vector per call (n, step flag, FNV-1a hash of
@@ -1527,7 +1569,7 @@ static int mb_text(uint32_t k, uint32_t v, char *s)
     const volatile MbState *st = mb_g;
     const volatile unsigned char *nm = (const volatile unsigned char *)&ZM_DESC[12u * 3u];
     const char *p;
-    uint32_t menu = st && st->mode == 0u, o, x, lv = MB_LEVELS;
+    uint32_t menu = st && st->mode == 0u, o, x, lv = MB_LEVELS, d = 0u;
     int n = 0;
     if (k == MB_MODE) p = mb_str(MB_S_MODE + (v < 2u ? v : 2u));
     else if (k == MB_EDIT && menu) p = mb_str(MB_S_OPT + (v < MB_NOPT ? v : MB_NOPT - 1u));
@@ -1560,10 +1602,13 @@ static int mb_text(uint32_t k, uint32_t v, char *s)
             s[n] = 0;
             return n;
         }
-        if (MB_OWNSND(st, o)) {         /* no sound list: the own voice, knob 3 = the level */
+        if (o == MB_O_CLEAR) {          /* NO / YES / YES 5 .. YES 1 / DONE */
+            p = mb_str(MB_S_NO + (v ? 1u : st->cdone ? 2u : 0u));
+            if (v) d = st->clr;
+        } else if (MB_OWNSND(st, o)) {  /* no sound list: the own voice, knob 3 = the level */
             lv = v;
             p = mb_str(MB_S_SAW);
-        } else if (o >= MB_O_SND) {     /* sound value: the list's name, level */
+        } else if (MB_ISSND(o)) {       /* sound value: the list's name, level */
             lv = mb_lvl(v);
             x = st->snm[(v * 205u) >> 12] >> 8; /* v / 20, exact below 1024 */
 #pragma UNROLL(1)
@@ -1594,6 +1639,10 @@ static int mb_text(uint32_t k, uint32_t v, char *s)
         s[n++] = ':';
         s[n++] = (char)('0' + (lv >> 1));
         s[n++] = (lv & 1u) ? '5' : '0';
+    }
+    if (d) {                            /* CLEAR counting down: " 5" .. " 1" */
+        s[n++] = ' ';
+        s[n++] = (char)('0' + d);
     }
     s[n] = 0;
     return n;

@@ -107,7 +107,7 @@ own knobs 4-9 (Data) and saved with the patch.
 | RHY2 | Rhy2 plays beat: | as RHY1, for rhythm 2 |
 | RHY3 | Rhy3 plays beat: | as RHY1, for rhythm 3 |
 | OCTAVE | Shift keys by: | -1, 0 (default), +1: the chords one octave down / up (the bass stays) |
-| CH/BAR | Chords per bar: | 1 (default), 2, 4: a song bar plays a whole bar, a half or a beat, for songs that change chords within a bar (still 4/4, not a time signature). Rhythms and DrumBox still run in whole bars: each drum bar plays the rhythm of its first song bar (a Rest there silences the drums for the whole bar; use Drums to keep them); a song that ends inside one rests up to its end |
+| CH/BAR | Chord per bar: | 1 (default), 2, 4: a song bar plays a whole bar, a half or a beat, for songs that change chords within a bar (still 4/4, not a time signature). Rhythms and DrumBox still run in whole bars: each drum bar plays the rhythm of its first song bar (a Rest there silences the drums for the whole bar; use Drums to keep them); a song that ends inside one rests up to its end |
 | TRIM | Trim after END? | NO, YES: after a 5 s countdown ("YES 5" … "YES 1") removes the first END and every bar after it, then shows DONE |
 | CLEAR | Clear the song? | NO, YES: after a 5 s countdown empties the song, then shows DONE |
 

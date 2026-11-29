@@ -32,10 +32,11 @@ through.
   | Setting | Question | Values |
   |---|---|---|
   | TEMPO | Song tempo is: | Pedal (default: the pedal's tempo), 40 … 250 BPM (not used while SongBox leads) |
-  | LENGTH | Steps in song: | 16 (default), 32, 64, 128 (both tracks) |
-  | GRID | Step grid is: | 1/16 (default), 1/8 (both tracks) |
   | SOUND1 | Trk1 sound is: | SndBank's sound and its volume, shown as `EP:70` (the names come from SndBank's [sound list](../common/fxinfo/README.md); `Sw:70` = volume only, when there is none): sounds PB (default), Tr, OJ (jazz organ), OR (rock organ), EP, Mr (marimba), Kl (kalimba), Sy (synth), Pk (pluck), each at volume 00 (silent) … 95, 50 = normal (default) |
   | SOUND2 | Trk2 sound is: | the same |
+  | LENGTH | Steps in song: | 16 (default), 32, 64, 128 (both tracks) |
+  | GRID | Step grid is: | 1/16 (default), 1/8 (both tracks) |
+  | CLEAR | Clear the song? | NO (default), YES: counts down `YES 5` … `YES 1`, then both tracks are empty and the knob shows `DONE`; NO or leaving the option stops the countdown |
 
 - **Footswitch on plays** both tracks in a loop at the TEMPO setting; a rest
   is silent, holds make the note before longer. Footswitch off stops

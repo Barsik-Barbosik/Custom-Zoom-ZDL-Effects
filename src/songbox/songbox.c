@@ -69,7 +69,7 @@
  * the last of them; Bar doesn't go past STATUS
  * (turned further, it jumps back). Rhythm shows "Rhy1".."Rhy3". On MENU Chord
  * picks an option and Rhythm shows its value; the three knob names spell the
- * option's question: OCTAVE ("Shift chords by:") -1 / 0 / +1 (the chords one octave down / up), CH/BAR ("Chords
+ * option's question: OCTAVE ("Shift chords by:") -1 / 0 / +1 (the chords one octave down / up), CH/BAR ("Chord
  * per bar:") 1 / 2 / 4 (a song bar is 16 / 8 / 4 sixteenths; the rhythm
  * patterns and DrumBox still run in whole bars, a song ending inside one
  * rests up to its end; OCTAVE and CH/BAR are saved with the song, 3 bits,
@@ -78,10 +78,10 @@
  * it was shown there), TRIM NO / YES (YES counts down 5 s, "YES 5" .. "YES 1", then
  * removes the first END and every bar after it and shows DONE; NO or leaving
  * MENU stops it; the knob's third position snaps back to YES), CLEAR NO / YES
- * (the same, then empties the song). STATUS (read only): the first two
- * knob names take turns (~1.5 s each) "Free:" "51" (bits left) and
- * "Used:" "55" (the song's bits), both "Pack"
- * while packing; the third the playing bar "B:12". The values: "INFO", the
+ * (the same, then empties the song). STATUS (read only): the first knob
+ * name the playing bar "B:012"; the second and third take turns (~1.5 s
+ * each) "Free:" "51" (bits left) and "Used:" "55" (the song's bits), both
+ * "Pack" while packing. The values: "INFO", the
  * playing chord "Am" and, after an arrow (font glyph 0x1C), the next chord.
  * Chord: END, 24 chords (sharp names), Drums (bass and keys silent, the
  * drums play the bar's rhythm), Rest (silent). END on a bar of the song marks
@@ -233,7 +233,7 @@ typedef struct {
 #define SS_OPT_BY_V 0x10432765u
 #define SS_V_BY_OPT 0x21054376u
 #define SS_OPT_OCT  0u                  /* "Octave": the chords -1 / 0 / +1 octave (saved) */
-#define SS_OPT_CPB  1u                  /* "Chords per bar": 1 / 2 / 4, a song bar 16 / 8 / 4 steps (saved) */
+#define SS_OPT_CPB  1u                  /* "Chord per bar": 1 / 2 / 4, a song bar 16 / 8 / 4 steps (saved) */
 #define SS_OPT_SET  2u                  /* 2..7: Rhy1..3, Tempo, Bass, Keys = storage knobs 4-9 */
 #define SS_NSET     6u
 #define SS_OPT_TRIM 8u                  /* "Trim": Rhythm NO / YES removes the first END and after */
@@ -259,12 +259,12 @@ typedef struct {
  * - SS_S_INSTR: "Sw" (Bass / Keys without a sound list). */
 #define SS_S_KNOB   0u
 #define SS_S_WORD   33u
-#define SS_S_CHORD  65u
-#define SS_S_INSTR  79u
+#define SS_S_CHORD  67u
+#define SS_S_INSTR  81u
 #define SS_KNOB_NAMES_INIT \
     "Bar\0"    "Chord\0"  "Rhthm\0" \
     "Shift\0"  "keys\0"   "by:\0"           /* OCTAVE */ \
-    "Chords\0" "per\0"    "bar:\0"          /* CH/BAR */ \
+    "Chord\0"  "per\0"    "bar:\0"          /* CH/BAR */ \
     "Rhy1\0"   "plays\0"  "beat:\0"         /* RHY1 */ \
     "Rhy2\0"   "plays\0"  "beat:\0"         /* RHY2 */ \
     "Rhy3\0"   "plays\0"  "beat:\0"         /* RHY3 */ \
@@ -278,9 +278,7 @@ typedef struct {
 #define SS_W_MENU   10u
 #define SS_W_DASH3  11u
 #define SS_W_END    12u
-#define SS_W_FLOP   13u
-#define SS_W_ERR    14u
-#define SS_W_FULL   15u                 /* "FULL!": with "Flop?", "Err" the third word of "Can't" "save:" */
+#define SS_W_FULL   13u                 /* "FULL!", "Flop?", "Err": the third word of "Can't" "save:" (SS_W_FULL - 1 + unsv) */
 #define SS_W_OPTV   16u                 /* 3 values each for OCTAVE, CH/BAR */
 #define SS_W_NO     22u
 #define SS_W_YES    23u
@@ -291,17 +289,19 @@ typedef struct {
 #define SS_W_USED   28u                 /* "Used:" (the song's bits) */
 #define SS_W_PEDAL  29u                 /* Tempo 0 */
 #define SS_W_CANT   30u                 /* "Can't" "save:" (an unsaved song: the knob names blink) */
-#define SS_NWORDS   32u
+#define SS_W_BAR    32u                 /* "B:" (STATUS: the playing bar) */
+#define SS_W_NONE   33u                 /* "" (STATUS: a number only) */
+#define SS_NWORDS   34u
 #define SS_WORDS_INIT \
     "TEMPO\0" "BASS\0" "KEYS\0" "RHY1\0" "RHY2\0" "RHY3\0" "OCTAVE\0" "CH/BAR\0" "TRIM\0" "CLEAR\0" \
     "MENU \0" /* space: room for a 6-character option beside it (MS) */ \
-    "---\0" "END\0" "Flop?\0" "Err\0" "FULL!\0" \
+    "---\0" "END\0" "FULL!\0" "Flop?\0" "Err\0" \
     "-1\0" "0\0" "+1\0" \
     "1\0" "2\0" "4\0" \
     "NO\0" "YES\0" "Pack\0" \
     "DONE\0" "INFO\0" "Free:\0" "Used:\0" \
     "Pedal\0" \
-    "Can't\0" "save:\0"
+    "Can't\0" "save:\0" "B:\0" "\0"
 #define SS_CHORD_NAMES_INIT \
     "C\0" "C#\0" "D\0" "D#\0" "E\0" "F\0" \
     "F#\0" "G\0" "G#\0" "A\0" "A#\0" "B\0" \
@@ -895,16 +895,13 @@ SS_COLD(ss_edit)
 static void ss_edit(SsState *st, unsigned int *ctx)
 {
     float *params = (float *)(uintptr_t)ctx[1];
-    uint32_t sel, v, idx, lim, f, b, e;
+    uint32_t sel, v, idx, lim, f, b;
 
-    /* MENU CLEAR / TRIM's value jumps to last[Rhythm] (NO / YES), see jreq.
-     * e = what stays: CLEAR nothing, TRIM the bars before the first END. */
-    e = 0u;
-    if (st->sel == 0u && st->opt == SS_OPT_TRIM) e = ss_end(st->cand, st->cn);
+    /* MENU CLEAR / TRIM's value jumps to last[Rhythm] (NO / YES), see jreq. */
     if (st->clr) {                      /* countdown ran out: empty the song (cut at the first END), NO */
         st->clr--;
-        if (st->clr == 0u) {
-            st->cn = e;
+        if (st->clr == 0u) {            /* what stays: CLEAR nothing, TRIM the bars before the first END */
+            st->cn = st->opt == SS_OPT_TRIM ? ss_end(st->cand, st->cn) : 0u;
             st->ereq = 1u; st->jreq = 1u; st->last[SS_K_RHYTHM] = 0u;
             st->cdone = 1u;
             return;                     /* the knob still reads YES until the jump: not a new turn */
@@ -978,8 +975,8 @@ static void ss_edit(SsState *st, unsigned int *ctx)
                 st->ms[st->opt] = v;                    /* pack it again */
                 st->ereq = 1u;
             } else {                                    /* TRIM, CLEAR: YES starts the countdown, NO stops it */
-                if (v == 0u) st->clr = 0u;              /* (only when there is something to remove) */
-                else if (st->clr == 0u && st->cn > e) st->clr = SS_CLR_CALLS;
+                if (v == 0u) st->clr = 0u;
+                else if (st->clr == 0u) st->clr = SS_CLR_CALLS;
             }
             return;
         }
@@ -1701,15 +1698,16 @@ static inline void ss_play(SsState *st, unsigned int *ctx)
     SS_PART(7);                         /* (probe: voices, note offs, output) */
 }
 
-/* v (< 1000) as decimal digits + NUL at s; returns the digits. */
+/* v (< 1000) as decimal digits + NUL at s, z != 0: always 3 digits
+ * ("007"); returns the digits. */
 SS_COLD(ss_num)
-static uint32_t ss_num(char *s, uint32_t v)
+static uint32_t ss_num(char *s, uint32_t v, uint32_t z)
 {
     uint32_t h = 0u, t = 0u, n = 0u;
     while (v >= 100u) { v -= 100u; h++; }
     while (v >= 10u) { v -= 10u; t++; }
-    if (h) s[n++] = (char)('0' + h);
-    if (h | t) s[n++] = (char)('0' + t);
+    if (h | z) s[n++] = (char)('0' + h);
+    if (h | t | z) s[n++] = (char)('0' + t);
     s[n++] = (char)('0' + v);
     s[n] = 0;
     return n;
@@ -1736,24 +1734,24 @@ static const char *ss_str(const SsConst *k, uint32_t i)
 
 
 /* page 1 name k (0-based) into nm (8 bytes): the name from the pool, the
- * rest NUL; STATUS: the first two in turn "Free:" "51" (the bits left
- * in knobs 4-9 and the storage) and "Used:" "55" (the song's
- * bits), both "Pack" while packing, then the playing bar "B:12". Out of
+ * rest NUL; STATUS: the playing bar "B:012", then the next two in turn
+ * "Free:" "51" (the bits left in knobs 4-9 and the storage) and "Used:"
+ * "55" (the song's bits), both "Pack" while packing. Out of
  * line: runs on a few calls only. */
 SS_COLD(ss_name)
 static void ss_name(SsState *st, uint32_t k, volatile unsigned char *nm)
 {
-    uint32_t v, num, n;
+    uint32_t v, num, n, w;
     const char *p;
 #ifdef SS_PROBE
     uint32_t v2 = 0u, h, d, f;
     SsMeter *pm = SS_PM_OF(st);
 #endif
-    n = 0u; num = 0u; p = 0;
+    n = 0u; num = 0u; w = SS_S_WORD + SS_W_NONE;
     if (!st->stat)                      /* an unsaved song: every other ~1.5 s "Can't" "save:" "FULL!" ("Flop?", "Err") */
-        p = ss_str(st->k, st->unsv && st->blink
-                   ? SS_S_WORD + (k < 2u ? SS_W_CANT + k : st->unsv == 2u ? SS_W_FLOP : st->unsv == 3u ? SS_W_ERR : SS_W_FULL)
-                   : SS_S_KNOB + (st->sel != 0u ? 0u : 3u + 3u * st->opt) + k);
+        w = st->unsv && st->blink
+            ? SS_S_WORD + (k < 2u ? SS_W_CANT + k : SS_W_FULL - 1u + st->unsv)
+            : SS_S_KNOB + (st->sel != 0u ? 0u : 3u + 3u * st->opt) + k;
     else
 #ifdef SS_PROBE
     if (1) {                    /* load probe: "T" / "E" / "V" + peak % "/" mean % (the rest: dead) */
@@ -1763,22 +1761,21 @@ static void ss_name(SsState *st, uint32_t k, volatile unsigned char *nm)
         pm->shown[k] = (v << 10) + v2;
     } else
 #endif
-    if (k == 2u) {              /* "B:" + bar */
-        n = ss_nput(nm, n, 'B'); n = ss_nput(nm, n, ':');
-        num = 1u; v = st->bar + 1u;
-    } else if (k == 0u) {
-        p = ss_str(st->k, SS_S_WORD + (st->blink ? SS_W_USED : SS_W_FREE));
+    if (k == 0u) {              /* "B:" + bar, 3 digits ("B:001") */
+        w = SS_S_WORD + SS_W_BAR;
+        num = 2u; v = st->bar + 1u;     /* < 1000; num 2: 3 digits */
+    } else if (k == 1u) {
+        w = SS_S_WORD + SS_W_FREE + st->blink;  /* "Free:" / "Used:" (blink 0 / 1) */
     } else if (st->packing) {
-        p = ss_str(st->k, SS_S_WORD + SS_W_PACK);
+        w = SS_S_WORD + SS_W_PACK;
     } else {                    /* the song's bits (at most the Floppies') / the bits left */
         num = 1u;
         v = st->used < st->cap ? st->used : st->cap;
         if (!st->blink) v = st->cap - v;
     }
-    if (p)
-        for (; *p; ++p) n = ss_nput(nm, n, (uint32_t)*p);
+    for (p = ss_str(st->k, w); *p; ++p) n = ss_nput(nm, n, (uint32_t)*p);
 #ifndef SS_PROBE
-    if (num) n += ss_num((char *)nm + n, v);    /* v < 1000 */
+    if (num) n += ss_num((char *)nm + n, v, num - 1u);  /* v < 1000 */
 #else
     while (num) {               /* v < 3000; num 2: then "/" v2 */
         f = 0u;                 /* a digit written: zeros count from here */
@@ -2224,7 +2221,7 @@ static int ss_text(uint32_t k, uint32_t v, char *s)
         }
         return n;
     }
-    return n + (int)ss_num(s + n, v);
+    return n + (int)ss_num(s + n, v, 0u);
 }
 
 ZM_EXPAND_PRAGMA(CODE_SECTION(GetString_Ss1, ".text"))
