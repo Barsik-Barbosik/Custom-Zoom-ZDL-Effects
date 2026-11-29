@@ -48,6 +48,12 @@
 #include "drumbox_params.h"
 #include "drumbox_patterns.h"
 #include "drumbox_kits.h"
+#ifdef CH_LAST
+#include "chainmeter.h"    /* chain meter, probe builds only: DrumBox ends the chain's time */
+#define DB_CH_RET do { ch_fin(ctx); return; } while (0)
+#else
+#define DB_CH_RET return
+#endif
 #ifdef CP_FIELD
 #include "cpuprobe.h"      /* load meter, probe builds only */
 #endif
@@ -86,7 +92,7 @@ DB_EXPAND_PRAGMA(FUNC_CANNOT_INLINE(db_name))
  * play once rendered, nothing until the cache check after a patch switch has
  * passed). Not driven, DrumBox plays as without follow mode. */
 #undef DB_VERSION
-#define DB_VERSION 48u  /* 48: fYoung dropped; 47: fYoung; 46: fWord, fAge; 45: kitSel, kitWait; 44: fSkip */
+#define DB_VERSION 49u  /* 49: mix; 48: fYoung dropped; 47: fYoung; 46: fWord, fAge; 45: kitSel, kitWait; 44: fSkip */
 /* LenA markers written by the driving effect (above the Len list, <= 100 so
  * raw = v / 100 survives db_param's clamp): song playing = 1 bar, song
  * stopped = Skip, count-in = 1 bar played as count bars (closed hat
@@ -202,7 +208,7 @@ static const uint32_t db_f_fw[DB_F_NFW * DB_F_W] = {
  * call sums DB_CHECK_N more cache samples; the first full pass stores the
  * sum, every later pass must match it, else the kit renders again
  * (Synth ~0.3 s per pass). */
-#define DB_CHECK_N  256
+#define DB_CHECK_N  64     /* (256 cost ~1 % of every call in a full chain) */
 /* Start gate (else the first notes are silent after adding DrumBox or
  * loading a patch with it): the song starts only once the
  * kit is rendered (also after a Kit knob change); while the other lanes
@@ -312,6 +318,7 @@ typedef struct DBState {
     int32_t  vCur[DB_NUM_LANES];
     int32_t  vIdx[2 * DB_NUM_LANES], vRem[2 * DB_NUM_LANES];
     float    vGain[2 * DB_NUM_LANES], vStep[2 * DB_NUM_LANES];
+    float    mix[8];            /* this call's player sums */
 #ifdef DB_FOLLOW
     /* follow: both Len on Skip; driven (db_drv's copy: no address load);
      * synced: the Tempo word as last seen, calls since it changed */
@@ -1026,6 +1033,9 @@ void DB_AUDIO_FUNC(unsigned int *ctx)
     unsigned int *magicSrc = ZDL_PTR(unsigned int *, ctx[12]);
     unsigned int *magicDst = ZDL_PTR(unsigned int *, *(unsigned int *)ZDL_PTR(unsigned int *, ctx[11]));
     *magicDst = *magicSrc;
+#ifdef CH_LAST
+    ch_stamp(ctx, t0);
+#endif
 
     volatile unsigned int *desc = ZDL_PTR(volatile unsigned int *, ctx[3]);
     if (!desc) return;
@@ -1316,7 +1326,7 @@ void DB_AUDIO_FUNC(unsigned int *ctx)
 #endif
         {
             st->running = 0u;
-            return;
+            DB_CH_RET;
         }
     }
 
@@ -1324,10 +1334,10 @@ void DB_AUDIO_FUNC(unsigned int *ctx)
         /* Start gate: wait (guitar only) until the closed hat is in the
          * cache and, after a gap, the cache check has passed; with lanes
          * still rendering the bars are count-in bars (below) */
-        if (DB_ALONE && (!(st->rMask & 4u) || st->ckWait)) return;     /* driven: no gate */
+        if (DB_ALONE && (!(st->rMask & 4u) || st->ckWait)) DB_CH_RET;     /* driven: no gate */
 #ifdef DB_FOLLOW
         /* synced, playing: start at its bar line (a flip to quarter 0) */
-        if (fSync && (sw & DB_SYNC_PLAY) && !(ev && !(sw >> DB_SYNC_QSH & 3u))) return;
+        if (fSync && (sw & DB_SYNC_PLAY) && !(ev && !(sw >> DB_SYNC_QSH & 3u))) DB_CH_RET;
 #endif
         /* Park at the end of the last step so the next sample fires step 0. */
         st->running = 1u;
@@ -1362,10 +1372,18 @@ void DB_AUDIO_FUNC(unsigned int *ctx)
         }
     }
 #endif
-    for (i = 0; i < 8; i++) {
+    /* The sequencer sample by sample; the players voice by voice over the
+     * samples between two steps (a step: at most one per call; each
+     * voice's fields stay in registers), then the new step's hits. */
+    for (i = 0; i < 8; i++) st->mix[i] = 0.0f;
+    int pq = 0;                 /* the first sample the players haven't played */
+    for (i = 0; i <= 8; i++) {
+        int hit = 0;
+        if (i < 8) {
         float len = ((uint32_t)st->step & st->swMask) ? (1.0f - st->swing) : (1.0f + st->swing);
         st->phase += inc;
         if (st->phase >= len) {
+            hit = 1;
             st->phase -= len;
             st->step = (st->step + 1) & 15;
             if (st->step == 0 && DB_COUNT_BAR) {
@@ -1428,24 +1446,37 @@ void DB_AUDIO_FUNC(unsigned int *ctx)
                     st->swMask = DB_SWING_MASK(c);
                 }
             }
-            db_trigger_step(st, E, kit, st->step, DB_VEL_LO);
         }
-
-        /* the players: cached drums x velocity, faded when choked or
-         * retriggered */
-        float mix = 0.0f;
-        int v;
+        }
+        if (i < 8 && !hit) continue;
+        /* the players over samples pq .. i - 1: cached drums x velocity,
+         * faded when choked or retriggered (same sums in the same voice
+         * order as sample by sample) */
+        int v, q;
         for (v = 0; v < 2 * DB_NUM_LANES; v++) {
-            if (st->vRem[v] <= 0) continue;
-            /* volatile read: 32 B smaller code */
-            mix += ((float)((volatile int16_t *)cache)[st->vIdx[v]++] - DB_CACHE_OFS) * st->vGain[v];
-            st->vRem[v]--;
-            if (st->vStep[v] != 0.0f) {
-                st->vGain[v] += st->vStep[v];
-                if (st->vGain[v] <= 0.0f) st->vRem[v] = 0;
+            int32_t rem = st->vRem[v], idx;
+            float g, stp;
+            if (rem <= 0) continue;
+            idx = st->vIdx[v];
+            g = st->vGain[v];
+            stp = st->vStep[v];
+            for (q = pq; q < i && rem > 0; q++) {
+                st->mix[q] += ((float)cache[idx++] - DB_CACHE_OFS) * g;
+                rem--;
+                if (stp != 0.0f) {
+                    g += stp;
+                    if (g <= 0.0f) rem = 0;
+                }
             }
+            st->vIdx[v] = idx;
+            st->vRem[v] = rem;
+            st->vGain[v] = g;
         }
-        float drum = db_soft_clip(mix * (1.0f / DB_CACHE_ONE)) * drumGain;
+        pq = i;
+        if (hit) db_trigger_step(st, E, kit, st->step, DB_VEL_LO);
+    }
+    for (i = 0; i < 8; i++) {
+        float drum = db_soft_clip(st->mix[i] * (1.0f / DB_CACHE_ONE)) * drumGain;
         fxBuf[i]     += drum;          /* guitar passes at full level */
         fxBuf[i + 8] += drum;
     }
@@ -1454,6 +1485,9 @@ void DB_AUDIO_FUNC(unsigned int *ctx)
 #endif
 #ifdef CP_FIELD
     cp_end(&st->cp, TSCL - t0); /* playing calls (the early returns: stopped / waiting) */
+#endif
+#ifdef CH_LAST
+    ch_fin(ctx);
 #endif
 }
 

@@ -21,8 +21,10 @@
  * (overwritten by another effect) is dropped. The host effect must not
  * use those bytes.
  *
- * A receiver scans the other slots' ports every MB_SCAN calls (only
- * reads): a port counts once its magic, version, out flag and slot match
+ * A receiver scans the other slots' ports, one slot every MB_SCAN_STEP
+ * calls (each slot every MB_SCAN_STEP * MB_NSLOT calls; one slot per
+ * call keeps the cold reads of other areas out of a single call's peak;
+ * only reads): a port counts once its magic, version, out flag and slot match
  * and its heartbeat moved at two scans in a row (stale ports from removed
  * effects stay in memory with a frozen heartbeat); it is dropped at the
  * first scan where the heartbeat stood still, or at once when its magic
@@ -72,7 +74,8 @@
 #define MB_PORT    128u                 /* port block: the area's last 128 B */
 #define MB_RING    64u                  /* ring bytes (power of 2) */
 #define MB_NSLOT   6u                   /* slots scanned (the most on a known pedal) */
-#define MB_SCAN    16u                  /* calls between scans (receiver) / port checks (sender) */
+#define MB_SCAN    16u                  /* calls between port checks (sender) */
+#define MB_SCAN_STEP 3u                 /* receiver: calls between two slots' scans (a slot every 18 calls) */
 #define MB_F_OUT   1u                   /* info flags */
 #define MB_F_IN    2u
 #define MB_ALLCH   0xFFFFu
@@ -120,7 +123,8 @@ typedef struct {
     uint32_t seen;                      /* bit s: heartbeat moved at the last scan */
     uint32_t drops;                     /* bytes lost to ring overflow */
     uint32_t skipped;                   /* channel messages filtered out */
-    uint32_t pad[6];
+    uint32_t ss;                        /* the slot the next scan looks at */
+    uint32_t pad[5];
     MbInSlot sl[MB_NSLOT];
 } MbIn;
 
@@ -226,8 +230,8 @@ static inline uint32_t mb_out_msg(MbOut *o, uint32_t st, uint32_t d1, uint32_t d
 
 /* ---- receiver ---- */
 
-/* Once per audio call: every MB_SCAN calls looks for ports in the other
- * slots (liveness); every call reads the live ports' write counters,
+/* Once per audio call: every MB_SCAN_STEP calls looks at the next slot's
+ * port (liveness; the slots in turn); every call reads the live ports' write counters,
  * checks for overflow and marks the ports with bytes to read. */
 MB_INLINE(mb_in_poll)
 static inline void mb_in_poll(MbIn *in, const unsigned int *ctx)
@@ -237,9 +241,10 @@ static inline void mb_in_poll(MbIn *in, const unsigned int *ctx)
     if (in->scan) in->scan--;
     else {
         uint32_t own = (uint32_t)ctx[0], d3 = (uint32_t)ctx[3], info, h, e, ok;
-        in->scan = MB_SCAN - 1u;
-#pragma UNROLL(1)
-        for (s = 0u; s < MB_NSLOT; ++s) {
+        in->scan = MB_SCAN_STEP - 1u;
+        s = in->ss < MB_NSLOT ? in->ss : 0u;
+        in->ss = s + 1u < MB_NSLOT ? s + 1u : 0u;
+        {
             bit = 1u << s;
             a = s == own ? 0u : mb_port_at(d3 + 12u * s - 12u * own);
             p = (volatile MbPort *)(uintptr_t)a;
@@ -263,16 +268,16 @@ static inline void mb_in_poll(MbIn *in, const unsigned int *ctx)
                 in->sl[s].hb = h;
                 in->sl[s].port = a;
                 in->sl[s].ep = e;
-                continue;
+            } else {
+                in->sl[s].hb = h;
+                if ((in->seen & bit) && !(in->live & bit)) {
+                    in->live |= bit;    /* counts from now on */
+                    in->sl[s].pos = c;
+                    in->sl[s].rs = 0u;
+                    in->sl[s].n = 0u;
+                }
+                in->seen |= bit;
             }
-            in->sl[s].hb = h;
-            if ((in->seen & bit) && !(in->live & bit)) {
-                in->live |= bit;        /* counts from now on */
-                in->sl[s].pos = c;
-                in->sl[s].rs = 0u;
-                in->sl[s].n = 0u;
-            }
-            in->seen |= bit;
         }
     }
     m = in->live;

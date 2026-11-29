@@ -11,12 +11,11 @@
  * Grid slot values: MP_REST, MP_HOLD, MP_NOTE + pitch (pitch 0..36).
  * Storage words: 4 per part, part q in words[4 q .. 4 q + 3] (bits 128 q
  * ..). Part 0 = MelodyBox's own storage knobs 4-9 (67 bits): the key
- * in bits 0..3, then 21 tokens (bits 4..66). Parts 1..4 = the storage
- * effects: with SndBank in the chain (sb) it is part 1: bits 0..15 the two
- * tracks' sound values (not read or written here), then 30 tokens (bits
- * 16..105);
- * the others (Floppies): bits 0..3 the part marker, then 34 tokens (bits
- * 4..105).
+ * in bits 0..3, the two tracks' sound values in bits 4..21 (9 bits each;
+ * not read or written here: the effect's), then 15 tokens (bits 22..66).
+ * Parts 1..4 = the storage effects: with SndBank in the chain (sb) it is
+ * part 1: 35 tokens (bits 0..104); the others (Floppies): bits 0..3 the
+ * part marker, then 34 tokens (bits 4..105). (Format v4.)
  *
  * Rules (as the effects): no integer divide, no stack arrays (the grid is
  * the caller's), no calls between sections: mp_unpack is out of line in
@@ -44,13 +43,14 @@
 #define MP_NOTE      2u                 /* a note = MP_NOTE + pitch */
 #define MP_KEY_BITS  4u
 #define MP_NTOK      34u                /* 3-bit tokens per storage effect (parts 1..) */
-#define MP_OWN_TOK   21u                /* tokens in part 0 (MelodyBox's knobs 4-9) */
-#define MP_OWN_END   (MP_KEY_BITS + 3u * MP_OWN_TOK)   /* 67: part 0's end bit */
-#define MP_SB_SKIP   16u                /* SndBank's part: sound value bits before its tokens */
-#define MP_SB_TOK    30u                /* tokens in SndBank's part (they end at bit 106, as the others') */
+#define MP_SND_BITS  9u                 /* a track's sound value in part 0 (sound * 20 + level) */
+#define MP_OWN_START (MP_KEY_BITS + 2u * MP_SND_BITS)  /* 22: part 0's first token bit */
+#define MP_OWN_TOK   15u                /* tokens in part 0 (MelodyBox's knobs 4-9) */
+#define MP_OWN_END   (MP_OWN_START + 3u * MP_OWN_TOK)  /* 67: part 0's end bit */
+#define MP_SB_TOK    35u                /* tokens in SndBank's part (bits 0..104) */
 /* tokens in parts 0 .. parts - 1 (sb: part 1 is SndBank's) */
 #define MP_NTOKS(parts, sb) (MP_OWN_TOK + MP_NTOK * ((parts) - 1u) \
-                             - ((sb) && (parts) > 1u ? MP_NTOK - MP_SB_TOK : 0u))
+                             + ((sb) && (parts) > 1u ? MP_SB_TOK - MP_NTOK : 0u))
 #define MP_START_DEG 7                  /* tonic of the middle octave */
 #define MP_CUR_MIN   (-14)
 #define MP_CUR_MAX   28
@@ -116,14 +116,15 @@ static inline uint32_t mp_get3(const uint32_t *w, uint32_t a)
 }
 
 /* Bit address of the token after the one at a (sb: part 1 is SndBank's;
- * only part 1's start needs sb). Out of line (size: many call sites;
- * callers are in .text too). */
+ * only part 1's start needs sb). A part ends at bit 106, or 105 (only
+ * SndBank's tokens start at a multiple of 3). Out of line (size: many call
+ * sites; callers are in .text too). */
 MP_COLD(mp_next)
 static uint32_t mp_next(uint32_t a, uint32_t sb)
 {
     a += 3u;
-    if (a == MP_OWN_END) a = sb ? 128u + MP_SB_SKIP : 128u + MP_KEY_BITS;
-    else if ((a & 127u) == 106u) a = (a | 127u) + 1u + MP_KEY_BITS;
+    if (a == MP_OWN_END) a = sb ? 128u : 128u + MP_KEY_BITS;
+    else if ((a & 127u) - 105u < 2u) a = (a | 127u) + 1u + MP_KEY_BITS;
     return a;
 }
 
@@ -135,7 +136,7 @@ MP_COLD(mp_unpack)
 static uint32_t mp_unpack(const uint32_t *w, uint32_t parts, uint32_t sb, volatile uint8_t *g1,
                           volatile uint8_t *g2, uint32_t *step8, uint32_t *tempo)
 {
-    uint32_t key, ntok, nt = 0u, a = MP_KEY_BITS, n, dt, p, L, rleft, rdist, trk;
+    uint32_t key, ntok, nt = 0u, a = MP_OWN_START, n, dt, p, L, rleft, rdist, trk;
     uint32_t t, e, x, i, dist, ln, v;
     int cur, d, pitch, sharp, s, sx;
     volatile uint8_t *g;
@@ -647,7 +648,7 @@ static inline void mp_emit(volatile MpJob *j)
     if (!j->trk) {
 #pragma UNROLL(1)
         for (i = 0u; i < 4u * MP_MAXPARTS; i++) j->words[i] = 0u;
-        j->a = MP_KEY_BITS;
+        j->a = MP_OWN_START;
         j->nt = nt0 = 0u;
         j->words[0] = key;
         j->okey = key;

@@ -1,9 +1,27 @@
 # Changelog
 
-## Unreleased: SongBox + MelodyBox + DrumBox
+## Unreleased: SongBox 1.15.0, MelodyBox 1.0.0, SndBank 1.0.0, DrumBox 1.11.0, Floppy 1.1.0, AutoKnob 1.10.1, AutoKnob 2 1.1.0
 
-SongBox, MelodyBox and DrumBox must be released together (older versions
-don't sync with MelodyBox).
+SongBox, MelodyBox, SndBank and DrumBox must be released together (older
+versions don't sync with MelodyBox or play through SndBank). ZDL headers:
+SongBox `1.15`, MelodyBox `1.00`, SndBank `1.00`, DrumBox `1.11`, Floppy
+`1.10`, AutoKnob `1.10`, AutoKnob 2 `1.10`.
+
+### SndBank (new)
+
+- **One sound source for the whole patch:** SndBank plays the notes of
+  MelodyBox (MIDI channels 1, 2) and SongBox (channels 3, 4) over the MIDI
+  bus, with 8 voices shared by all of them and a sound and level per
+  channel. A patch needs only one SndBank (a second one cost so much DSP
+  time that a 5-effect patch crackled), e.g. `SongBox | Floppy |
+  MelodyBox | SndBank | DrumBox`.
+
+### SongBox
+
+- **Bass and chords through SndBank** on MIDI channels 3 and 4 (was its own
+  instruments); without a SndBank a simple saw of its own.
+- **Less DSP time per call:** knob limits checked every 8th call, the other
+  effects' info looked at one slot per call.
 
 ### SongBox
 
@@ -21,6 +39,8 @@ don't sync with MelodyBox).
 
 ### DrumBox
 
+- **Less DSP time:** the drum players work voice by voice (24 % -> 17 % of
+  a call in a 5-effect patch), the kit check reads fewer samples per call.
 - **Fix: the pedal could freeze after an effect was deleted or a patch
   loaded.** When DrumBox landed in a slot whose memory still held another
   effect's data, part of its state started from those leftovers. DrumBox

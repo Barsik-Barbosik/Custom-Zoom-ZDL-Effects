@@ -1,11 +1,13 @@
 /* cpuprobe: a load meter for probe builds (never in a release). The host
  * times its audio call with the time-stamp counter and every CP_WIN calls
  * (~1.5 s) writes its peak and mean, in % of the call period, into the
- * first Floppy's record row, knob field CP_FIELD (1..9, the host's
- * choice; the default layout below). A USB patch read shows the record
- * row (patchdec.py); storage users read the table row, so a song or
- * melody in that Floppy is not touched. Don't save the patch while a
- * probe runs (the saved Floppy would hold the meters).
+ * record row of the first storage slot (Floppy or SndBank), knob field
+ * CP_FIELD (1..9, the host's choice; the default layout below); a host
+ * that sets m->slot = its slot + 1 writes into its own row instead (each
+ * SndBank: there may be two). A USB patch read shows the record row
+ * (patchdec.py); storage users read the table row, so a song or melody
+ * there is not touched. Don't save the patch while a probe runs (the
+ * saved storage would hold the meters).
  *
  * Host (with CP_FIELD defined before the include):
  *     CpMeter cp;                          in its ctx[3] state (zeroed at setup)
@@ -16,15 +18,16 @@
  *
  * Field value: peak % (7 bits, 127 = 127 % or more) << 6 | mean %
  * (6 bits, 63 = 63 % or more): 13 bits, as knobs 1-3 (and knob 8).
- * Layout: SongBox 1, DrumBox 2, MelodyBox 3, SndBank 8 (field 9: period).
+ * Layout: SongBox 1, DrumBox 2, MelodyBox 3 (first storage row), SndBank 8
+ * (its own row; field 9: period).
  * Field 9 (8 bits) gets the measured call period >> 8 (127 at 180 MHz: a
  * check of the % maths). % = cycles * 100 / 32,653 (180 MHz, 8 samples
  * at 44.1 kHz): (cycles * 3212) >> 20.
  *
  * The record row: G1on family (B1Xon 1.30, the test pedal) 0x1181B160, 44 B
  * per slot, word 1 = the effect id, words 2..10 = knobs 1..9. Written only
- * when a slot's id is Floppy's (SFX 530) and every slot before it holds a
- * plausible id (group 1..9 or empty).
+ * when a slot's id is Floppy's (SFX 530) or SndBank's (SFX 531) and every
+ * slot before it holds a plausible id (group 1..9 or empty).
  *
  * Rules (ZDL): out of line in .text, no divide, no globals. */
 #ifndef CPUPROBE_H
@@ -40,6 +43,7 @@
 #define CP_REC      0x1181B160u         /* G1on family record rows */
 #define CP_NSLOT    5u
 #define CP_FLOPPY   ((7u << 24) | 530u)
+#define CP_SNDBANK  ((7u << 24) | 531u)
 
 typedef struct {
     uint32_t sum;                       /* cycles in this window */
@@ -47,9 +51,10 @@ typedef struct {
     uint32_t n;                         /* calls in this window */
     uint32_t last;                      /* TSCL at the previous cp_end (the period) */
     uint32_t period;                    /* the latest call period */
+    uint32_t slot;                      /* the host's: own slot + 1 = write into the own row; 0 = the first storage */
 } CpMeter;
 
-/* The report: the window's peak / mean into the Floppy's record row. */
+/* The report: the window's peak / mean into the storage's (or own) record row. */
 CP_EXPAND_PRAGMA(FUNC_CANNOT_INLINE(cp_write))
 CP_EXPAND_PRAGMA(CODE_SECTION(cp_write, ".text"))
 static void cp_write(volatile CpMeter *m, uint32_t f)
@@ -59,7 +64,7 @@ static void cp_write(volatile CpMeter *m, uint32_t f)
 #pragma UNROLL(1)
     for (s = 0u; s < CP_NSLOT; ++s) {
         id = *(const volatile uint32_t *)(uintptr_t)(CP_REC + 44u * s + 4u);
-        if (id == CP_FLOPPY) break;
+        if (m->slot ? s + 1u == m->slot : (id == CP_FLOPPY || id == CP_SNDBANK)) break;
         if (id >> 24 > 9u) return;      /* not a record row as expected: write nothing */
     }
     if (s >= CP_NSLOT) return;
@@ -73,7 +78,7 @@ static void cp_write(volatile CpMeter *m, uint32_t f)
 }
 
 /* At the end of the timed call (or part): c = its cycles, f = the
- * Floppy knob field (1..8). Out of line (one plain call: inlined into a
+ * storage row's knob field (1..8). Out of line (one plain call: inlined into a
  * large audio function it needed a call stub). */
 CP_EXPAND_PRAGMA(FUNC_CANNOT_INLINE(cp_endf))
 CP_EXPAND_PRAGMA(CODE_SECTION(cp_endf, ".text"))

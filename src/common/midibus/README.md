@@ -21,7 +21,7 @@ DIN MIDI.
 | Port version | 2 |
 | Tested | B1Xon 1.30 (G1on family), with probe effects: order, drops, bursts, running status, channel filter, merging two senders, both chain orders, and deleting, replacing and moving effects while they send |
 | Untested | the MS pedals (MS-50G, MS-60B, MS-70CDR). Their firmware builds the slot descriptors the same way (see below), so it should work there, but it has not run on one |
-| Used by | MelodyBox (sends its two tracks on channels 1 and 2) and SndBank (plays them), both in development, not released; tested on the B1Xon including deleting and moving MelodyBox while it plays |
+| Used by | MelodyBox (channels 1 and 2), SongBox (channels 3 and 4) and SndBank (plays both), in development, not released; tested on the B1Xon including deleting and moving MelodyBox while it plays |
 
 ## How an effect finds the other slots
 
@@ -94,8 +94,9 @@ The host effect must not use these 128 bytes for anything else.
 
 ## Receiver rules
 
-1. **Scan** the other slots every 16 calls; skip your own slot. A port
-   **counts** when:
+1. **Scan** the other slots, one slot every 3 calls in turn (each slot
+   every 18 calls; scanning all of them in one call put their cold reads
+   into one call's peak); skip your own slot. A port **counts** when:
    - the descriptor passes the checks above;
    - magic, version 2, the send flag and the slot field (= s) all match;
    - its address and epoch (count XOR seal) are the same as at the last
@@ -119,14 +120,27 @@ The host effect must not use these 128 bytes for anything else.
    replaced, a new epoch). Otherwise its notes hang.
 6. Call the receiver **before** the footswitch check, so a switched-off
    receiver keeps its read positions up to date.
-7. A receiver may also pick its senders by slot (`in.from`, `in.live`):
-   SndBank plays only the nearest live sender before it in the chain
-   (wrapping), so each sender can have its own SndBank on the same
-   channels. It says which slot it plays in its
-   [info block](../fxinfo/README.md) (item `from`).
+7. A receiver plays every sender and tells them apart by channel, like a
+   multi-channel MIDI synth. Each sending effect keeps to its own
+   channels (below), so one sound source serves all senders in a chain
+   (every effect in a chain costs the OS ~3 % of a call besides its own
+   work: a second sound source was too much for a 5-effect patch).
+   `in.from` (the sender's slot) is still there, e.g. to release a gone
+   sender's notes.
 
 Latency: a receiver after the sender in the chain hears a message in the
 same call; a receiver before it hears it one call later (~0.18 ms).
+
+## Channels
+
+| Channels | Sender |
+|---|---|
+| 1, 2 | MelodyBox: track 1, track 2 |
+| 3, 4 | SongBox: bass, chords |
+| 5..16 | free |
+
+A new sending effect takes free channels. SndBank plays channels 1-4
+(8 voices shared by all of them).
 
 ## Messages
 

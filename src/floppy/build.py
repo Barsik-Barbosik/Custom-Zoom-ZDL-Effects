@@ -52,7 +52,7 @@ def build_floppy(out_zdl: Path, maxes: tuple[int, ...] | None = None, defines: l
         params=params_from_manifest(params),
         obj_path=obj,
         output_path=out_zdl,
-        fxid_version=b"1.00",
+        fxid_version=b"1.10",
         flags_byte=1,
         screen_image=encode_rle(draw()),
         # Floppy disk picture without knobs: an own 1x1 knob graphic (11 blank

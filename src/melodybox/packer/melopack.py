@@ -9,14 +9,17 @@ holds cost nothing and small steps cost 3 bits.
 
 Storage parts, part q in words[4 q .. 4 q + 3] (bits 128 q ..): part 0 =
 MelodyBox's own storage knobs 4-9 (8+8+8+8+27+8 = 67 bits: the key in
-bits 0..3, then 21 tokens); parts 1.. = the storage effects after it, 106
-bits each (Floppy's patch field widths). With SndBank in the chain (sb = 1)
-it is part 1: bits 0..7 track 1's sound value, 8..15 track 2's (SndBank's
-sound * 20 + level; not part of the stream), then 30 tokens (bits
-16..105). The others (Floppies) in SongBox's Floppy layout
+bits 0..3, track 1's sound value in bits 4..12, track 2's in 13..21 (9
+bits each: sound * 20 + level, as SOUND1 / SOUND2; sent to the sound
+source as Program Change + CC 7), then 15 tokens (bits 22..66)); parts
+1.. = the storage effects after it, 106 bits each (Floppy's patch field
+widths). With SndBank in the chain (sb = 1) it is part 1: 35 tokens (bits
+0..104; SndBank keeps no bits, and it is found by its info block, so it
+has no marker). The others (Floppies) in SongBox's Floppy layout
 (songpack.py): the first 4 bits the part marker, then 34 tokens. At most 5
 parts (MelodyBox + 4 effects fill the 5 slots). One chain holds both
-tracks.
+tracks. (Format v4; v3 had 21 own tokens, the sound values in SndBank's
+first 16 bits and 30 tokens after them.)
 
 Stream: settings token first (bits 0..1: n = 16 << code; bit 2: step length,
 0 = 1/16, 1 = 1/8; only playback uses it; both tracks), then the tempo if
@@ -67,15 +70,18 @@ REST, HOLD = 0, 1             # grid values; a note = 2 + pitch
 KEY_BITS = 4
 NTOK = 34                     # 3-bit tokens per storage effect (parts 1..)
 PART_BITS = 3 * NTOK          # 102 token bits per storage effect
-OWN_TOK = 21                  # tokens in part 0 (MelodyBox's knobs 4-9)
-OWN_END = KEY_BITS + 3 * OWN_TOK    # 67: part 0's end bit
-SB_SKIP = 16                  # SndBank's part: the two sound values' bits before its tokens
-SB_TOK = 30                   # tokens in SndBank's part (they end at bit 106, as the others')
+SND_BITS = 9                  # a track's sound value (sound * 20 + level) in part 0
+OWN_START = KEY_BITS + 2 * SND_BITS     # 22: part 0's first token bit
+OWN_TOK = 15                  # tokens in part 0 (MelodyBox's knobs 4-9)
+OWN_END = OWN_START + 3 * OWN_TOK   # 67: part 0's end bit
+SB_TOK = 35                   # tokens in SndBank's part (bits 0..104)
+SB_END = 3 * SB_TOK           # 105
 MAX_PARTS = 5
 NWORDS = 4 * MAX_PARTS
 INF = 1 << 30
 last_step = 0                 # unpack(): the stream's step length flag
 last_tempo = 0                # unpack(): the stream's tempo code
+last_snd = (0, 0)             # unpack(): the tracks' sound values
 
 LEN_T = (1, 2, 3, 4, 6, 8, 12, 16)          # LEN / EXTEND, slots
 CP_T = (4, 6, 8, 12, 16, 24, 32, 48)        # COPY / RHYTHM length, slots
@@ -158,19 +164,20 @@ def normalise(g: list) -> list:
 
 def next_addr(a: int, sb: int = 0) -> int:
     """Bit address of the token after the one at a (parts 128 bits apart,
-    tokens in bits 4..66 of part 0, bits 16..105 of SndBank's part 1 (sb),
-    bits 4..105 of the others); only part 1's start needs sb."""
+    tokens in bits 22..66 of part 0, bits 0..104 of SndBank's part 1 (sb),
+    bits 4..105 of the others); only part 1's start needs sb. A part's end:
+    bit 106, or 105 (only SndBank's tokens start at a multiple of 3)."""
     a += 3
     if a == OWN_END:
-        a = 128 + (SB_SKIP if sb else KEY_BITS)
-    elif (a & 127) == 106:
+        a = 128 + (0 if sb else KEY_BITS)
+    elif (a & 127) in (SB_END, 106):
         a = (a | 127) + 1 + KEY_BITS
     return a
 
 
 def ntok(parts: int, sb: int = 0) -> int:
     """Tokens in parts 0 .. parts - 1 (sb: part 1 is SndBank's)."""
-    return OWN_TOK + NTOK * (parts - 1) - (NTOK - SB_TOK if sb and parts > 1 else 0)
+    return OWN_TOK + NTOK * (parts - 1) + (SB_TOK - NTOK if sb and parts > 1 else 0)
 
 
 def need_parts(bits: int, sb: int = 0) -> int:
@@ -201,13 +208,15 @@ def get_bits(words: list, pos: int, w: int) -> int:
 def unpack(words: list, parts: int = 1, sb: int = 0) -> tuple:
     """Storage words (4 per part; sb: part 1 is SndBank's) -> (track 1 grid,
     track 2 grid), n slots each (normalised); the step length flag (0 =
-    1/16, 1 = 1/8) -> last_step, the tempo code -> last_tempo."""
-    global last_step, last_tempo
+    1/16, 1 = 1/8) -> last_step, the tempo code -> last_tempo, the sound
+    values -> last_snd."""
+    global last_step, last_tempo, last_snd
     key = get_bits(words, 0, KEY_BITS)
     if key > 11:
         key = 0
+    last_snd = (get_bits(words, KEY_BITS, SND_BITS), get_bits(words, KEY_BITS + SND_BITS, SND_BITS))
     nt = ntok(parts, sb)
-    st = [KEY_BITS, 0]                      # bit address, tokens read
+    st = [OWN_START, 0]                     # bit address, tokens read
 
     def tok() -> int:
         t = get_bits(words, st[0], 3)
@@ -579,11 +588,12 @@ def best_key(g: list, g2: list, has2: int, tempo: int) -> tuple:
     return bt, bt2
 
 
-def pack(g: list, step8: int = 0, g2: list = None, sb: int = 0, tempo: int = 0) -> tuple:
+def pack(g: list, step8: int = 0, g2: list = None, sb: int = 0, tempo: int = 0,
+         snd: tuple = (0, 0)) -> tuple:
     """Track grids (16 / 32 / 64 / 128 slots, both the same; g2 None = empty)
-    + step length flag (1 = 1/8), sb (part 1 is SndBank's; its sound value bits
-    left 0), tempo code (0 Pedal, 1..211 = 40..250 BPM) -> (words, key, token
-    bits, parts needed or 0 = doesn't fit MAX_PARTS)."""
+    + step length flag (1 = 1/8), sb (part 1 is SndBank's), tempo code (0
+    Pedal, 1..211 = 40..250 BPM), the tracks' sound values (9 bits each) ->
+    (words, key, token bits, parts needed or 0 = doesn't fit MAX_PARTS)."""
     g = normalise(g)
     assert len(g) in (16, 32, 64, 128), len(g)
     assert 0 <= tempo <= TEMPO_MAX, tempo
@@ -603,7 +613,9 @@ def pack(g: list, step8: int = 0, g2: list = None, sb: int = 0, tempo: int = 0) 
     words = [0] * NWORDS
     if parts:
         put_bits(words, 0, bt.key, KEY_BITS)
-        a = KEY_BITS
+        put_bits(words, KEY_BITS, snd[0], SND_BITS)
+        put_bits(words, KEY_BITS + SND_BITS, snd[1], SND_BITS)
+        a = OWN_START
         for x in toks:
             put_bits(words, a, x, 3)
             a = next_addr(a, sb)
@@ -781,19 +793,20 @@ def root_bass(rng: random.Random, n: int = 64) -> list:
 
 # ------------------------------------------------------------------ report
 
-def check(g: list, step8: int = 0, g2: list = None, sb: int = 0, tempo: int = 0) -> tuple:
-    """Pack, read back with as many parts as needed and with MAX_PARTS."""
+def check(g: list, step8: int = 0, g2: list = None, sb: int = 0, tempo: int = 0,
+          snd: tuple = (0, 0)) -> tuple:
+    """Pack, read back with as many parts as needed and with MAX_PARTS; the
+    sound values don't change the stream."""
     g = normalise(g)
     g2 = normalise(g2) if g2 is not None else [REST] * len(g)
-    words, key, bits, parts = pack(g, step8, g2, sb, tempo)
+    words, key, bits, parts = pack(g, step8, g2, sb, tempo, snd)
     if parts:
         assert unpack(words, parts, sb) == (g, g2) and last_step == step8, (g, g2)
-        assert last_tempo == tempo, (last_tempo, tempo)
+        assert last_tempo == tempo and last_snd == snd, (last_tempo, tempo, last_snd, snd)
         assert unpack(words, MAX_PARTS, sb) == (g, g2) and last_tempo == tempo
-        if sb:                              # the sound value bits are not read
-            w = list(words)
-            w[4] |= 0xFFFF
-            assert unpack(w, parts, sb) == (g, g2)
+        w = list(words)
+        w[0] ^= ((1 << 2 * SND_BITS) - 1) << KEY_BITS   # other sound values: the same stream
+        assert unpack(w, parts, sb) == (g, g2)
     return words, key, bits, parts
 
 
@@ -810,8 +823,8 @@ def main() -> None:
 
     lines = ["# melopack test vectors; grid = n hex bytes (0 rest, 1 hold, 2 + pitch); "
              "grid 1 = track 1, grid 2 = track 2",
-             "# parts: 1 = MelodyBox's knobs 4-9 (21 tokens), then 34 tokens per storage effect; "
-             "sb 1: part 2 is SndBank's (30 tokens after 16 sound value bits)",
+             "# parts: 1 = MelodyBox's knobs 4-9 (2 sound values, 15 tokens), then 34 tokens per storage "
+             "effect; sb 1: part 2 is SndBank's (35 tokens from bit 0)",
              "# pack: P <token bits> <key> <tempo 0 = Pedal, 1..211> <step 0 = 1/16, 1 = 1/8> <sb> "
              "<parts> <words, 4 per part, hex> <grid 1> <grid 2>",
              "# unpack: U <sb> <parts> <step> <tempo> <words, 4 per part, hex> <grid 1> <grid 2>   "
@@ -827,8 +840,8 @@ def main() -> None:
                          + " ".join(f"{w:08x}" for w in words[:4 * parts])
                          + f" {gridhex(normalise(g))} {gridhex(normalise(g2))}")
 
-    print("track 1 alone: token bits (+ 4 key bits); parts: 1 = MelodyBox (63 token bits), "
-          "2 = + SndBank (153), 3 = + 1 Floppy (255), 4 = + 2 (357), 5 = + 3 (459); "
+    print("track 1 alone: token bits (+ 4 key + 18 sound bits); parts: 1 = MelodyBox (45 token bits), "
+          "2 = + SndBank (150), 3 = + 1 Floppy (252), 4 = + 2 (354), 5 = + 3 (456); "
           "vectors alternate sb 0 / 1\n")
     hdr = f"{'melody':36} {'steps':>5} {'notes':>5} {'P4':>5} {'P6':>5} {'bits':>5}  Pt"
     print(hdr)

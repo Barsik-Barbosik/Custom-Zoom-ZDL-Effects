@@ -1,8 +1,8 @@
 # MelodyBox — note sequencer / player (in development)
 
 MelodyBox (`MeloBox`) plays two tracks of notes (for example a melody
-and a bass line) through SndBank (`src/sndbank/`), the sound source, placed
-after it in the same patch (a SndBank plays the nearest sender before it).
+and a bass line) through SndBank (`src/sndbank/`), the sound source, on MIDI
+channels 1 and 2 (one SndBank in the patch plays every sender).
 Without SndBank, MelodyBox plays both tracks itself with a simple
 built-in voice each (a soft sawtooth synth, about as loud as SndBank's PB);
 SOUND1 / SOUND2 then show `Sw` and set only its volume (the chosen

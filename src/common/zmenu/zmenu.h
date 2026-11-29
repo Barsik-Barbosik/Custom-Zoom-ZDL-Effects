@@ -54,7 +54,13 @@
  * in one patch. A user owns only the Floppies after its own slot up to the
  * next Floppy user (zm_s_user), the chain wrapping from the last slot to
  * slot 1; with one user that is every Floppy, as without ZM_S_RANGE.
- * MS pedals: the same 106 bits assumed (their field widths are untested). */
+ * Storage by fxinfo (ZM_S_FX 1, defined by the effect): the effect finds
+ * the storage and the storage users itself (fxinfo.h: live info blocks
+ * with a DATA item at the Floppy widths, nothing kept / with a USER item)
+ * and sets the masks fxst / fxus (bit s = slot s) before zm_s_poll; any
+ * storage block counts as a copy (Floppy, SndBank), the owner range ends
+ * at the next user. MS pedals: the same 106 bits assumed (their field
+ * widths are untested). */
 #if defined(ZM_STREAM) && ZM_STREAM
 #define ZM_IS_STREAM 1
 #if !defined(ZM_DESC) || !defined(ZM_MAGIC) || !defined(ZM_FLOPPY_FXID)
@@ -536,6 +542,9 @@ static inline uint32_t zm_s_user(uint32_t w)
 
 typedef struct {
     uint32_t magic;
+#if defined(ZM_S_FX) && ZM_S_FX
+    uint32_t fxst, fxus;                /* the effect's: bit s = slot s holds storage / a storage user */
+#endif
     uint32_t slot, fw, fslot;           /* own slot, ZM_FW_*, part 1's slot */
     uint32_t pslot[ZM_S_PARTS];         /* slot of part q, ZM_NOSLOT = missing */
     uint32_t nparts, gap;               /* parts 1..nparts present; a part after a missing one */
@@ -558,10 +567,14 @@ static inline const ZmFw *zm_s_fw(const ZmStream *z)
  * ZM_S_PARTS no Floppy there (or a marker of a part this build has no room
  * for: then unmarked too, see zm_s_poll). */
 ZM_INLINE(zm_s_mark)
-static inline uint32_t zm_s_mark(const ZmFw *t, uint32_t s)
+static inline uint32_t zm_s_mark(const ZmStream *z, const ZmFw *t, uint32_t s)
 {
     uint32_t m;
+#if defined(ZM_S_FX) && ZM_S_FX
+    if (!(z->fxst >> s & 1u)) return ZM_S_PARTS;
+#else
     if (ZM_U32(t->rec + 44u * s + 4u) != ZM_FLOPPY_ID) return ZM_S_PARTS;
+#endif
     m = ZM_U32(t->tab + 44u * s + 8u) & 15u;
     return m > ZM_S_MARK && m - ZM_S_MARK < ZM_S_PARTS ? m - ZM_S_MARK : 0u;
 }
@@ -576,7 +589,7 @@ static inline uint32_t zm_s_poll(ZmStream *z, unsigned int *ctx)
 {
     const ZmFw *t;
     uint32_t s, i, q, m, w, pass, mk, dirty = 0u;
-#if defined(ZM_S_RANGE) && ZM_S_RANGE
+#if (defined(ZM_S_RANGE) && ZM_S_RANGE) || (defined(ZM_S_FX) && ZM_S_FX)
     uint32_t own;                       /* bit s: slot s is in the owner range */
 #endif
     z->slot = (uint32_t)ctx[0];
@@ -609,20 +622,24 @@ static inline uint32_t zm_s_poll(ZmStream *z, unsigned int *ctx)
          * markers) get a free marker. The own slot is never a Floppy:
          * while it is being replaced by one, the old code may still run
          * with the new id in the record and its own knob values in the row */
-#if defined(ZM_S_RANGE) && ZM_S_RANGE
+#if (defined(ZM_S_RANGE) && ZM_S_RANGE) || (defined(ZM_S_FX) && ZM_S_FX)
         /* owner range: the slots after the own one up to the next user, wrapping */
         for (i = 1u, s = z->slot, own = 0u; i < t->slots; ++i) {
             s = s + 1u == t->slots ? 0u : s + 1u;
+#if defined(ZM_S_FX) && ZM_S_FX
+            if (z->fxus >> s & 1u) break;
+#else
             if (zm_s_user(ZM_U32(t->rec + 44u * s + 4u))) break;
+#endif
             own |= 1u << s;
         }
 #endif
         for (s = 0u, mk = 0u; s < t->slots; ++s) {     /* marks read once: nibble s (<= 8 slots) */
-#if defined(ZM_S_RANGE) && ZM_S_RANGE
+#if (defined(ZM_S_RANGE) && ZM_S_RANGE) || (defined(ZM_S_FX) && ZM_S_FX)
             /* own slot or outside the owner range: >= ZM_S_PARTS (not a Floppy of ours) */
-            q = zm_s_mark(t, s) | (uint32_t)(s == z->slot || !((own >> s) & 1u)) * ZM_S_PARTS;
+            q = zm_s_mark(z, t, s) | (uint32_t)(s == z->slot || !((own >> s) & 1u)) * ZM_S_PARTS;
 #else
-            q = zm_s_mark(t, s) | (s == z->slot) * ZM_S_PARTS;  /* own slot: >= ZM_S_PARTS */
+            q = zm_s_mark(z, t, s) | (s == z->slot) * ZM_S_PARTS;  /* own slot: >= ZM_S_PARTS */
 #endif
             mk |= q << (4u * s);
             if (q - 1u < ZM_S_PARTS - 1u && z->pslot[q] == ZM_NOSLOT) z->pslot[q] = s;

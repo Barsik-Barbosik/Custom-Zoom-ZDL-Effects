@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build SONGBOX.ZDL: chord song sequencer with synth bass and chords (SFX + 521).
+"""Build SONGBOX.ZDL: chord song sequencer, bass and chords over the MIDI bus (SFX + 521).
 
   python -B build.py                # release build -> ../../dist/SongBox.ZDL
   python -B build.py --out P        # SongBox.ZDL to P
@@ -8,15 +8,18 @@
   python -B build.py --x3 --out P      # cost probe: all but the player (SS_X3)
   python -B build.py --w1 --out P      # headroom probe: pass-through + Keys % busy wait (SS_W1)
   python -B build.py --cpuprobe --out P   # load meter in Floppy knob 1 (cpuprobe.h)
+  python -B build.py --cpuparts --out P   # the call's 8 parts in the next slot's knobs 1-8 (SS_PART)
+  python -B build.py --chain --out P      # chain meter stamp (chainmeter.h; DrumBox --chain ends it)
   python -B build.py --rhythms N --out P   # test build: only the first N rhythms
   python -B build.py --cost C --out P      # test build: declared DSP cost C (heavy patch tests)
   python -B build.py --tests        # only regenerate songbox_tests.h (no TI)
 
 Before compiling it regenerates songbox_sound.h (proto.py), songbox_instr.h
-(sets.py + instruments/), songbox_drums.h
-(DrumBox's patterns) and songbox_tests.h (packer test vectors from
-packer/songpack.py; songbox.c doesn't include it). Saving songs needs
-Floppy (src/floppy/build.py) on the pedal.
+(sets.py + instruments/: the instrument engine's tables, used by SndBank
+since SongBox's own engines went there), songbox_drums.h (DrumBox's
+patterns) and songbox_tests.h (packer test vectors from packer/songpack.py;
+songbox.c doesn't include it). Sounds: a SndBank after SongBox (src/sndbank/)
+plays its notes; saving songs needs storage after it (SndBank or Floppy).
 """
 
 from __future__ import annotations
@@ -50,14 +53,20 @@ if "--rhythms" in sys.argv:                              # test builds: only the
 import proto  # noqa: E402  (patterns + note increments)
 import sets  # noqa: E402  (instrument sets, instruments/)
 
+NSND = 10                       # Bass / Keys: sounds of the sound list (songbox.c SS_NSND; max 199: the knob range law ends at 211)
+LEVELS = 20                     # value = sound * LEVELS + level (00..95 shown, 50 = x1)
+# defaults in SndBank's sound order (0 PB, 1 Tr, 2 OJ, 3 OR, 4 EP, 5 Mr, 6 Kl, 7 Sy, 8 Pk): PB:70, OJ:70
+BASS_DEFAULT = 0 * LEVELS + 14
+KEYS_DEFAULT = 2 * LEVELS + 14
+
 KNOBS = [  # name, max, default
     ("Bar", 129, 1),  # 129: STATUS after 128 bars
     ("Chord", 26, 0), ("Rhthm", 2, 0),                  # Chord: END, 24 chords, Drums, Rest
     ("Rhy1", len(PATTERNS), DEFAULTS["Rhy1"]), ("Rhy2", len(PATTERNS), DEFAULTS["Rhy2"]),
     ("Rhy3", len(PATTERNS), DEFAULTS["Rhy3"]),           # 0 Randm, 1.. patterns (patterns.json)
     ("Tempo", 211, 0),  # 0 Pedal (default), 1..211 = 40..250 BPM (max 211: APanDLY law, unclamped)
-    ("Bass", len(sets.BASS) * sets.LEVELS - 1, sets.BASS_DEFAULT),      # part * sets.LEVELS + level
-    ("Keys", len(sets.KEYS) * sets.LEVELS - 1, sets.KEYS_DEFAULT),  # (sets.py BASS / KEYS)
+    ("Bass", 211, BASS_DEFAULT),        # sound * LEVELS + level, at most NSND * LEVELS - 1 (199); 211:
+    ("Keys", 211, KEYS_DEFAULT),        # Tempo's range law; the run-time max follows the sound list
 ]
 
 
@@ -281,7 +290,7 @@ def main() -> None:
         return
     if "--out" in sys.argv:
         out_zdl = Path(sys.argv[sys.argv.index("--out") + 1]).resolve()
-    elif any(a in sys.argv for a in ("--probe", "--rhythms", "--cost", "--x2", "--x3", "--w1", "--cpuprobe")):
+    elif any(a in sys.argv for a in ("--probe", "--rhythms", "--cost", "--x2", "--x3", "--w1", "--cpuprobe", "--cpuparts", "--chain")):
         sys.exit("[songbox] --probe / --rhythms / --cost / --x2 / --x3 / --w1 / --cpuprobe need --out P (test builds never go to dist/)")
     else:
         out_zdl = PROJECT / "dist" / "SongBox.ZDL"
@@ -302,7 +311,13 @@ def main() -> None:
         defines.append("SS_W1=1")
     if "--cpuprobe" in sys.argv:                          # load meter in Floppy knob 1 (cpuprobe.h); needs --out
         defines.append("CP_FIELD=1")
-    compile_c(HERE / "songbox.c", obj, include=[ZMENU, SONG, PROJECT / "src" / "common" / "cpuprobe"],
+    if "--cpuparts" in sys.argv:                          # the call's parts in the next slot's knobs 1-8; needs --out
+        defines += ["CP_FIELD=1", "SS_PARTS=1"]
+    if "--chain" in sys.argv:                             # chain meter stamp (chainmeter.h); needs --out
+        defines.append("CH_STAMP=1")
+    compile_c(HERE / "songbox.c", obj, include=[ZMENU, SONG, PROJECT / "src" / "common" / "cpuprobe",
+                                               PROJECT / "src" / "common" / "midibus",
+                                               PROJECT / "src" / "common" / "fxinfo"],
               defines=defines, space=SPACE)
     params = [dict(name=n, type="knob", max=mx, default=d, scale="enum", audio_min=0.0,
                    audio_max=float(mx), audio_default=float(d), getstr=f"GetString_Ss{i + 1}",
@@ -316,7 +331,7 @@ def main() -> None:
         params=params_from_manifest(params),
         obj_path=obj,
         output_path=out_zdl,
-        fxid_version=b"1.14",
+        fxid_version=b"1.15",
         flags_byte=1,
         screen_image=make_screen(),
         # ~16 % mean per call (probe), peaks ~45 %; chain budget 210 ~ the whole DSP; --cost N: heavy patch tests

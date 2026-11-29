@@ -154,7 +154,7 @@ def write_selftest(path: Path, pack: bool) -> int:
 
 
 def build(out_zdl: Path, selftest: str = "", probe: bool = False, fullwhy: bool = False,
-          cpuprobe: bool = False, cpuparts: bool = False) -> None:
+          cpuprobe: bool = False, cpuparts: bool = False, chain: bool = False) -> None:
     from linker import LinkerConfig, link, params_from_manifest  # noqa: E402
 
     def knob(name: str, mx: int, getstr: str, d: int = 0) -> dict:
@@ -188,6 +188,8 @@ def build(out_zdl: Path, selftest: str = "", probe: bool = False, fullwhy: bool 
         defines.append("CP_FIELD=3")
     if cpuparts:                                        # the call's 8 parts in Floppy knobs 1-8 (MB_PART)
         defines += ["CP_FIELD=3", "MB_PARTS=1"]
+    if chain:                                           # chain meter stamp + report (chainmeter.h)
+        defines += ["CH_STAMP=1", "CH_REPORT=1"]
     compile_c(HERE / "melodybox.c", obj, include=[ZMENU, NOTEBUS, MIDIBUS, FXINFO, PACKER, CPUPROBE], defines=defines, space=SPACE)
     link(LinkerConfig(
         effect_name="MeloBox",
@@ -197,7 +199,7 @@ def build(out_zdl: Path, selftest: str = "", probe: bool = False, fullwhy: bool 
         params=params_from_manifest(params),
         obj_path=obj,
         output_path=out_zdl,
-        fxid_version=b"0.10",
+        fxid_version=b"1.00",
         flags_byte=1,
         screen_image=make_screen(),
         # no firmware knobs on the picture: own blank 1x1 knob graphic (11 frames)
@@ -224,6 +226,9 @@ def main() -> None:
     cpuparts = "--cpuparts" in args
     if cpuparts:
         args.remove("--cpuparts")
+    chain = "--chain" in args
+    if chain:
+        args.remove("--chain")
     if "--selftest" in args:
         i = args.index("--selftest")
         selftest = args[i + 1] if i + 1 < len(args) else ""
@@ -231,9 +236,9 @@ def main() -> None:
     if len(args) == 2 and args[0] == "--out" and selftest in ("", "decode", "pack"):
         out = Path(args[1]).resolve()
     else:
-        sys.exit("usage: python -B src/melodybox/build.py [--selftest decode|pack] [--probe] [--fullwhy] [--cpuprobe | --cpuparts] --out P")
+        sys.exit("usage: python -B src/melodybox/build.py [--selftest decode|pack] [--probe] [--fullwhy] [--cpuprobe | --cpuparts] [--chain] --out P")
     out.parent.mkdir(parents=True, exist_ok=True)
-    build(out, selftest, probe, fullwhy, cpuprobe, cpuparts)
+    build(out, selftest, probe, fullwhy, cpuprobe, cpuparts, chain)
 
 
 if __name__ == "__main__":

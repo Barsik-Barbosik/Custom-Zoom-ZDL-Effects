@@ -2,13 +2,14 @@
 
   python -B src/sndbank/build.py --out P    # P = scratchpad until the first release
   python -B src/sndbank/build.py --cpuprobe --out P    # + load meter (cpuprobe.h), probe only
+  python -B src/sndbank/build.py --chain --out P       # chain meter stamp (chainmeter.h)
+  python -B src/sndbank/build.py --cpuparts --out P    # the call's 8 parts in its own row, knobs 1-8 (SB_PART)
 
 SndBank plays the notes MelodyBox sends over the MIDI bus
 (src/common/midibus/midibus.h, channels 1 and 2) with SongBox's instrument
-engine, one voice per channel; voice settings as in
-src/common/notebus/notebus.h. Its 9
-knobs hold stored data at the Floppy field widths and are locked (own edit
-handler). See sndbank.c. The screen image is screen.png (128x64; pixels
+engine (channel 1 one voice, channel 2 three); sound / level by Program
+Change / CC 7. Its 9 knobs hold the sender's stored data at the Floppy
+field widths and are locked (own edit handler). See sndbank.c. The screen image is screen.png (128x64; pixels
 darker than mid-grey are dark).
 """
 
@@ -52,7 +53,7 @@ def make_screen() -> bytes:
     return encode_rle(c)
 
 
-def build(out_zdl: Path, cpuprobe: bool = False) -> None:
+def build(out_zdl: Path, cpuprobe: bool = False, cpuparts: bool = False, chain: bool = False) -> None:
     from linker import LinkerConfig, link, params_from_manifest  # noqa: E402
 
     # names and texts "Data" (one shared getstr)
@@ -62,6 +63,10 @@ def build(out_zdl: Path, cpuprobe: bool = False) -> None:
               for w in FLOPPY_MAXES]
     obj = HERE / "sndbank.obj"
     defines = ["CP_FIELD=8"] if cpuprobe else []          # load meter in Floppy knob 8 (cpuprobe.h)
+    if cpuparts:                                          # parts in its own row, knobs 1-8 (SB_PART)
+        defines = ["CP_FIELD=8", "SB_PARTS=1"]
+    if chain:                                             # chain meter stamp (chainmeter.h)
+        defines.append("CH_STAMP=1")
     compile_c(HERE / "sndbank.c", obj, include=[ZMENU, NOTEBUS, MIDIBUS, FXINFO, SONGBOX, CPUPROBE],
               defines=defines, space=SPACE)
     link(LinkerConfig(
@@ -72,7 +77,7 @@ def build(out_zdl: Path, cpuprobe: bool = False) -> None:
         params=params_from_manifest(params),
         obj_path=obj,
         output_path=out_zdl,
-        fxid_version=b"0.10",
+        fxid_version=b"1.00",
         flags_byte=1,
         screen_image=make_screen(),
         # no firmware knobs on the picture: own blank 1x1 knob graphic (11 frames)
@@ -87,13 +92,15 @@ def build(out_zdl: Path, cpuprobe: bool = False) -> None:
 def main() -> None:
     args = sys.argv[1:]
     cpuprobe = "--cpuprobe" in args
-    args = [a for a in args if a != "--cpuprobe"]
+    cpuparts = "--cpuparts" in args
+    chain = "--chain" in args
+    args = [a for a in args if a not in ("--cpuprobe", "--cpuparts", "--chain")]
     if len(args) == 2 and args[0] == "--out":
         out = Path(args[1]).resolve()
     else:
         sys.exit("usage: python -B src/sndbank/build.py --out P")
     out.parent.mkdir(parents=True, exist_ok=True)
-    build(out, cpuprobe)
+    build(out, cpuprobe, cpuparts, chain)
 
 
 if __name__ == "__main__":

@@ -145,7 +145,7 @@ def build(out_zdl: Path, probe: bool) -> None:
         params=params_from_manifest(params),
         obj_path=obj,
         output_path=out_zdl,
-        fxid_version=b"1.00",
+        fxid_version=b"1.10",
         flags_byte=1,
         screen_image=make_screen(),
         knob_positions=[(i + 2, x, y) for i, (x, y) in enumerate(KNOB_SLOTS)],

@@ -2,9 +2,10 @@
 
 <img src="../../docs/images/songbox.png" width="538" height="358" alt="SongBox screen image">
 
-SongBox plays a chord song with bass and chords (organs, electric piano,
-marimba, kalimba, synth or pluck chords with five basses) along with your
-guitar. You write the song on the pedal, bar by bar, and it can drive
+SongBox plays a chord song with bass and chords along with your guitar;
+the sounds come from [SndBank](../sndbank/README.md) in the same patch
+(organs, electric piano, marimba, kalimba, synth, pluck, bass guitar,
+triangle bass). You write the song on the pedal, bar by bar, and it can drive
 DrumBox in the same patch, so the drums follow the song, and lead
 MelodyBox, so a melody plays along in time.
 
@@ -17,15 +18,16 @@ MelodyBox, so a melody plays along in time.
   or to Randm (a random pattern for each run of bars with that rhythm,
   picked again every time the song comes to it). Bass and chords swing with the pattern's
   DrumBox beat.
-- **Saved in the patch** through [Floppy](../floppy/README.md), a storage
-  effect in another slot of the same patch. One Floppy holds 106 bits
-  (repeated bars and sections cost little); up to 4 copies hold longer
-  songs (102 bits more each). Without Floppy the song is not saved; add an
-  empty Floppy to the same patch and the song you wrote is kept and saved
-  into it (Full if it doesn't fit). Best add Floppy before you
-  start writing a song. An effect added later in a slot before SongBox moves
-  SongBox one slot, and an unsaved song is lost; a Floppy added later goes
-  after SongBox.
+- **Saved in the patch** in the storage effects after SongBox: its
+  [SndBank](../sndbank/README.md) and any [Floppy](../floppy/README.md)
+  up to the next effect that stores data (e.g. MelodyBox). The first
+  holds 106 bits (repeated bars and sections cost little); up to 4 hold
+  longer songs (102 bits more each). Without storage the song is not
+  saved; add an empty SndBank or Floppy after SongBox and the song you
+  wrote is kept and saved into it (Full if it doesn't fit). Best add the
+  storage before you start writing a song. An effect added later in a
+  slot before SongBox moves SongBox one slot, and an unsaved song is lost;
+  storage added later goes after SongBox.
 - **Drives DrumBox:** with [DrumBox](../drumbox/README.md) in the same
   patch, SongBox sets its beat, fills and tempo for each bar and starts and
   stops it with the song (MS pedals untested). After a patch change both
@@ -37,16 +39,17 @@ MelodyBox, so a melody plays along in time.
   untested).
 - **Tempo: Pedal or 40–250 BPM:** Pedal follows the pedal's own tempo (see
   the Tempo knob).
-- **Sounds:** chords on Organ1 (jazz organ), Organ2 (rock organ), electric
-  piano, marimba, kalimba, a saw or a plucked saw; bass on the precision
-  bass, a triangle bass, or Organ1's, Organ2's or the saw's own bass. Any
-  chords sound goes with any bass. Bass and chords each have one knob for
-  the sound and its level (00–95, 50 = as designed): either can be turned
-  off, or both (DrumBox keeps following).
+- **Sounds:** SongBox sends the bass (MIDI channel 3) and the chords
+  (channel 4) over the [MIDI bus](../common/midibus/README.md) to a
+  SndBank in the patch, which plays them: any of its sounds for either part.
+  Bass and chords each have one knob for the sound and its level (00–95,
+  50 = as designed): either can be turned off, or both (DrumBox keeps
+  following). Without a SndBank SongBox plays a simple saw of its own
+  ("Sw"; only the level is used).
 - **Song settings** (MENU): chords an octave up or down, a chord every
   bar, half bar or beat.
 - **Footswitch on:** the song plays from bar 1, in a loop. **Off:** it stops.
-- The guitar passes through at full level, mixed with the instruments.
+- The guitar passes through at full level, mixed with the sounds.
 
 Version 1.14.1. Status: works on the G1Xon 1.21 and B1Xon 1.30 (G1on family). Untested on the MS pedals
 (MS-70CDR 2.10, MS-50G 3.10, MS-60B 2.10; their addresses are read from
@@ -56,11 +59,14 @@ layout as on the G1on. The MS-60B has 4 slots per patch.
 ## Install
 
 `SongBox.ZDL` (32,166 B, from the [Releases](../../../../releases) page or
-`../../dist/`) needs 8 free flash blocks; `Floppy.ZDL` 1 more.
+`../../dist/`) needs 8 free flash blocks; `SndBank.ZDL` 4 more.
 It is in the **SFX** category (gid 7, fxid 521) and declares a DSP cost
-of 52 (Floppy 1, DrumBox 60) of the patch's 210. Install both as described
-in the [main README](../../README.md#install), then put SongBox, Floppy
-and (optionally) DrumBox into one patch.
+of 52 (Floppy 1, DrumBox 60) of the patch's 210. Install them as described
+in the [main README](../../README.md#install), then put SongBox, SndBank
+right after it and (optionally) DrumBox into one patch.
+
+(In development, not in a release yet: the sounds through SndBank and
+saving into SndBank. The sizes above are release 1.14.1's.)
 
 ## Controls
 
@@ -73,8 +79,8 @@ and (optionally) DrumBox into one patch.
 | 2 | Rhy2 | as Rhy1 | Pattern played by rhythm 2 |
 | 2 | Rhy3 | as Rhy1 | Pattern played by rhythm 3 |
 | 3 | Tempo | Pedal, 40–250 | Tempo in BPM, 1 BPM steps; Pedal = the pedal's tempo: G1on / G1Xon / B1on / B1Xon the BPM of the settings menu and the rhythm / looper; MS pedals the tap tempo / TEMPO setting; MIDISTOMP the MIDI clock's tempo while it runs. A driven DrumBox follows it (default Pedal) |
-| 3 | Bass | PB:00 – Tr:95 | Bass sound and level (default PB:70): PB = bass guitar (precision bass), OJ = the jazz organ's bass, OR = the rock organ's bass, Sy = the synth's bass, Tr = triangle bass. Level 00 (off) to 95 in steps of 5, 50 = unchanged. Turning goes through the levels of one sound (PB:00 … PB:95), then the next sound (OJ:00). A new sound plays once the knob has rested ~145 ms |
-| 3 | Keys | OJ:00 – Pk:95 | Chords sound and level (default OJ:70), as Bass: OJ = jazz organ, OR = rock organ, EP = electric piano, Mr = marimba, Kl = kalimba, Sy = synth (two detuned saws, a little drive), Pk = the synth with a short pluck decay |
+| 3 | Bass | PB:00 – Pk:95 | Bass sound and level (default PB:70): the SndBank's sounds (PB = bass guitar, Tr = triangle bass, OJ = jazz organ, OR = rock organ, EP = electric piano, Mr = marimba, Kl = kalimba, Sy = synth, Pk = plucked synth). Level 00 (off) to 95 in steps of 5, 50 = unchanged. Turning goes through the levels of one sound (PB:00 … PB:95), then the next sound (Tr:00). A new sound plays from the next note. Without a SndBank: Sw:00 – Sw:95 (the own saw) |
+| 3 | Keys | PB:00 – Pk:95 | Chords sound and level (default OJ:70), as Bass |
 
 ### Writing a song
 
@@ -103,19 +109,19 @@ change they go back to the saved values.
 ### INFO (the position after the last bar)
 
 Read only. The first two knob names take turns, about 1.5 s each: the
-space left in the Floppies in bits ("Free:" "51") and the song's size
+space left in the storage in bits ("Free:" "51") and the song's size
 ("Used:" "55"); both show "Pack" while saving. The third shows the playing
-bar ("B:12"). Each Floppy holds 102 bits (106 with one Floppy: 4 more for
-the song's key), so Used tells how many Floppies the song needs. Without
-Floppy "Can't save!" takes the place of Free. The values show the playing chord and,
+bar ("B:12"). Each storage effect holds 102 bits (106 with one: 4 more for
+the song's key), so Used tells how many the song needs. Without storage
+"Can't save!" takes the place of Free. The values show the playing chord and,
 after an arrow, the next one ("INFO" "Am" "→ G").
 
 ### Messages
 
-- **Full:** the edit doesn't fit into the Floppy copies present; the
-  knobs jump back. Add another Floppy or shorten the song.
-- **Flop?:** the song needs a Floppy copy that is missing; only CLEAR works
-  until it is back.
+- **Full:** the edit doesn't fit into the storage present; the knobs jump
+  back. Add a Floppy after SongBox's SndBank or shorten the song.
+- **Flop?:** the song needs a storage effect that is missing; only CLEAR
+  works until it is back.
 - **Err:** the packed song failed to decode back to the edit three times;
   the edit is refused (please report it).
 
@@ -291,20 +297,18 @@ and chords swing with it.
 
 - **Storage:** the song is packed into a bit stream (key + 3-bit tokens:
   OCTAVE and CH/BAR, 3 bits (6 for -1 or +1 with 4 chords per bar), then chord
-  degrees, rhythm changes, repeats, section copies) and written to
-  Floppy's knob fields through [zmenu](../common/zmenu/README.md) stream mode.
-  The packer runs a few steps per audio call and checks that the stream
-  decodes back to the song before writing it.
-- **Sound:** a bass part and a chords part (the Bass and Keys knobs),
-  mono, added to the guitar. An instrument is a record
-  (envelope, gains) playing a wavetable; one record can play another
-  file's table (the pluck record plays the saw table as Pk, the kalimba
-  the marimba's sine table). The saw reads its table twice, 0.3 % apart
-  (two detuned oscillators), into a little drive; the pluck decays while
-  the note is held; marimba and kalimba add a short partial on a second
-  phase. The wavetables are built in `ctx[3]` a little per audio call after
-  loading or a patch change, and the records are unpacked there from a
-  shared pool of values.
+  degrees, rhythm changes, repeats, section copies) and written to the
+  storage effects' knob fields through [zmenu](../common/zmenu/README.md)
+  stream mode. SongBox finds the storage and the other storage users by
+  their [info blocks](../common/fxinfo/README.md) (data / user items) and
+  publishes its own (user). The packer runs a few steps per audio call and
+  checks that the stream decodes back to the song before writing it.
+- **Sound:** bass notes on MIDI channel 3, chords (three notes) on
+  channel 4, sent over the [MIDI bus](../common/midibus/README.md); the
+  Bass / Keys knobs go as Program Change (sound) and CC 7 (level). SongBox
+  sends a part only while a live sound source's info block lists its
+  channel (a SndBank plays every sender), else the part plays on SongBox's
+  own saw voice.
 - **DrumBox:** SongBox writes DrumBox's knob values for each bar; DrumBox
   (follow mode) copies them every call. With shorter song bars (MENU
   CH/BAR) a DrumBox bar takes the beat of its first chord bar.
@@ -320,7 +324,7 @@ and chords swing with it.
 |---|---|
 | `songbox.c` | Audio function `Fx_SFX_SongBox`: editor, packer, player, DrumBox control |
 | `build.py` | Generates the headers, runs `cl6x`, then the linker |
-| `instruments/` | `engine.c` (the one instrument engine: a wavetable voice driven by a record, `SsInst` in `engine.h`) and its Python mirror `engine.py`; one `<id>.py` per instrument with its record and wavetable harmonics: `epiano`, `organ1` (jazz organ), `organ2` (rock organ), `pbass` (precision bass; `pbass_model.py` = the string model and its variants); `tri` (triangle synth; the triangle bass), `saw` (two detuned saws), `pluck` (pluck record, played on the saw's table), `marimba`, `kalimba` (record on the marimba's table); `inst_lib.h` C helper |
+| `instruments/` | Played by SndBank (since SongBox sends its notes there): `engine.c` (the one instrument engine: a wavetable voice driven by a record, `SsInst` in `engine.h`) and its Python mirror `engine.py`; one `<id>.py` per instrument with its record and wavetable harmonics: `epiano`, `organ1` (jazz organ), `organ2` (rock organ), `pbass` (precision bass; `pbass_model.py` = the string model and its variants); `tri` (triangle synth; the triangle bass), `saw` (two detuned saws), `pluck` (pluck record, played on the saw's table), `marimba`, `kalimba` (record on the marimba's table); `inst_lib.h` C helper |
 | `inst_lib.py` | Helpers shared by the instrument models (sine, decay coefficients, voice) |
 | `sets.py` | The Keys and Bass knobs' instruments (`"record:table"` to pair one file's record with another's wavetable) → `songbox_instr.h` |
 | `proto.py` | Patterns and note increments → `songbox_sound.h`; renders WAV prototypes of each set |
@@ -365,7 +369,8 @@ G1on family; 30,136 B froze).
 
 - **MS pedals untested** (MS-70CDR 2.10, MS-50G 3.10, MS-60B 2.10): song
   storage and DrumBox control assume the G1on patch layout.
-- **Mono instruments.**
+- **Mono sounds.**
+- **Bass / Keys: at most 10 sounds** of a sound list (the knob range).
 - **Heavy patches:** SongBox declares a DSP cost of 52. Some stock effects
   use more DSP time than they declare, so a patch the pedal accepts can
   still crackle; move an effect out or pick a lighter one.

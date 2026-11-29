@@ -135,27 +135,8 @@
     12u, 74u,    /* Calyp: Calyp = 126, Lp1, Tt2, - */ \
     13u, 93u,    /* Samba: Samba = 127, Tp2, Mx2, - */ \
     14u, 132u,    /* Bossa: Bossa = 128, SLp, Rd2, - */ \
-    132u, 133u,    /* Bssa2: Bossa = 128, Rd2, Rd4, - */ \
-    12u, 85u,    /* 1Drop: 1Drop = 129, Lp1, ST1, - */ \
-    12u, 86u,    /* Rckrs: Rckrs = 130, Lp1, ST2, - */ \
-    2u, 85u,    /* Stepr: Stepr = 131, Sp1, ST1, - */ \
-    3u, 19u,    /* Ska: Ska = 132, Sp2, S81, - */ \
-    15u, 63u,    /* Dub: Dub = 133, Snh, Tm2, - */ \
-    15u, 30u,    /* Swing: Swing = 134, Snh, Tr1, - */ \
-    15u, 31u,    /* Bebop: Bebop = 135, Snh, Tr2, - */ \
-    132u, 30u,    /* Jazz4: Jazz4 = 136, Rd2, Tr1, - */ \
-    5u, 16u,    /* Texas: Texas = 137, Kp1, Sn1, - */ \
-    15u, 30u,    /* Blues: Blues = 138, Snh, Tr1, - */ \
-    5u, 16u,    /* Blue2: Blues = 138, Kp1, Sn1, - */ \
-    15u, 30u,    /* ArpSw: Blues = 138, Snh, Tr1, - */ \
-    2u, 19u,    /* Cntry: Cntry = 139, Sp1, S81, - */ \
-    2u, 20u,    /* CnShf: CnShf = 140, Sp1, S82, - */ \
-    15u, 22u,    /* March: March = 141, Snh, SC2, - */ \
-    13u, 92u,    /* Afro: Afro = 142, Tp2, Mx1, - */ \
-    13u, 62u,    /* Bhang: Bhang = 143, Tp2, Tm1, - */ \
-    13u, 92u,    /* Maqsm: Maqsm = 144, Tp2, Mx1, - */ \
 }
-#define SS_BDELTA_INIT { 3, -1, 28, 25, 0, -3, -2, -4, 0, 0, 0, 0, 0, 0, 0, 0 }   /* ss_bdelta[16]: DrumBox BeatA - pattern, per beat code */
+#define SS_BDELTA_INIT { 3, -1, 28, 25, 0, -3, -2, 0, 0, 0, 0, 0, 0, 0, 0, 0 }   /* ss_bdelta[16]: DrumBox BeatA - pattern, per beat code */
 #define SS_NBAR2 5u
 #define SS_BAR2_INIT { 0u, 5u, 8u, 12u, 112u }   /* ss_bar2[SS_NBAR2]: 0 none, the bar2 fills (FillA knob values) */
 #define SS_SWING_INIT { 0.000000f, 0.170000f, 0.260000f, 0.333333f }   /* ss_swing_amt[4], DrumBox's DB_SWING_AMT */

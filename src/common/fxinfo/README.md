@@ -65,13 +65,14 @@ padded to 4 bytes at the item's end. Readers skip types they don't know.
 Planned: the names of a drum kit's notes (a sequencer shows them instead of
 note names).
 
-In development (published by Floppy and SndBank, read by MelodyBox to find
-its storage):
+In development (data: published by Floppy and SndBank; user: by SongBox
+and MelodyBox; read by SongBox and MelodyBox to find their storage):
 
 | Type | Name | Entries |
 |---|---|---|
 | 4 | data | width 4, one per storage knob other effects may write: byte 0 knob (1-9), byte 1 the patch field's bits, byte 2 low bits the publisher keeps (its own settings; others leave them as read), byte 3 flags (0) |
-| 5 | from | count 1, width 4: the chain slot (0-5) whose MIDI bus messages a sound source plays (paired with one sender), 255 = none. A sender counts a block's channels only when this is its own slot; a block without it plays every sender |
+| 5 | (retired) | was: the sender slot a sound source plays. A sound source now plays every sender; senders keep to their own MIDI channels (midibus README) |
+| 6 | user | count 0 (the item word only): the publisher stores its data in the storage after it. A storage user uses every block with a data item in its owner range: the slots after it up to the next slot whose live block has a user item, wrapping from the last slot to slot 1 |
 
 ## Writer rules
 

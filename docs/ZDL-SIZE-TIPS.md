@@ -73,6 +73,8 @@ nothing for alloc, because alloc is their sum.
 | Firmware math (`ctx[49]` sine, `ctx[40]` exp, `ctx[46]` power, `ctx[39]` divide, see HARDWARE-NOTES) instead of own approximations, tables or the bundled divide | a call instead of inlined code / table bytes | functions work (B1Xon 1.30) from code built without `-ms`. SongBox: sine + power instead of an own sine and pitch loops = 224 B less, but at `-ms` cl6x calls them through `__c6xabi_call_stub`, and those builds froze the pedal on select (3 builds). **Not used** |
 | One knob per part (sound and level: value = sound × 20 + level) instead of a list of fixed chords + bass kits with a Volume knob | SongBox −128 B alloc in all, with the divide below (48 kits and their names → 7 + 5 sounds); every pairing available | works (B1Xon 1.30) |
 | Divide by a small constant as multiply + shift: `(v * 205) >> 12` = v / 20 for every knob value (the generator asserts it over the range), instead of a subtract loop (no integer `/`) | −32 B alloc | works (B1Xon 1.30) |
+| A scan spread over calls (one slot per call, for CPU peaks) with each slot's result updated in place in the existing masks, instead of collecting the slots in extra state fields and taking them over after the last slot | SongBox: collecting +128 B alloc (over the load limit), in place +96 B (fits); MelodyBox +0 (same 32-B packets) | built, not on the pedal yet |
+| Splitting one periodic block into two calls (look 1 / look 2) with the firmware check moved out: each branch indexes the per-firmware table again | SndBank +224 B alloc, absolute relocations 14 -> 18: keep one table-row pointer for both branches when size matters | works (probe) |
 
 Notes:
 - Moving code out of line gains most for small helpers inlined at many

@@ -214,3 +214,74 @@ output stayed within −126 dB of the old code.
 Unrolling costs size: an unrolled 14-word loop grew their looper from
 31,394 to 32,610 B, past what loads on the pedal, so it was rolled back
 for that effect only. Measure both (section 5).
+
+## 9. A chain of effects that play together
+
+A five-effect patch (SongBox | SndBank | MelodyBox | SndBank | DrumBox:
+two sequencers sending notes over our MIDI bus to two sound sources)
+crackled although the sum of the effects' **means** had fallen well under
+100 %. Crackle comes from single calls: what counts is how much of the
+chain's work lands in the **same call**.
+
+- **Meter the worst call, not only the mean.** Our sound source's probe
+  keeps, per window of 8,192 calls, the peak and mean of the whole call
+  and of each voice group, and the parts of the window's worst call
+  (MIDI / voice 1 / voices 2-4 / the rest) plus how many notes started in
+  it. That showed the worst call was a chord change (4 note-ons): reading
+  the MIDI messages 13-18 % + the first voice, cold, 17-23 % + the chord
+  voices 8 % = 42-51 % of a call in one effect.
+- **Effects on one clock start their work in the same call.** Both
+  sequencers send on the beat, both sound sources start their voices in
+  the call the notes arrive in, and the drum machine starts its drums
+  there too. A receiver now reads new MIDI messages 1 or 2 calls after
+  they arrive (by its slot: slot 2 one call, slot 4 two), so its note
+  starts leave the senders' beat call and the two sound sources never
+  start in the same call (notes up to 0.36 ms late). Per-effect meters
+  can't show this; it needs the ear or a whole-chain meter.
+- **Keep voices warm** (section 7) held here too: running a faded voice
+  on silently instead of skipping it cut the chord-change call from
+  42-51 % to ~35 %, but the stopped cost rose from 5 % to 16 %. In this
+  chain that was the wrong trade (see the chain meter below): it went
+  back to skipping silent voices.
+- **Split periodic work over calls:** the sound source's look every 64
+  calls (publish its sound list, check its locked knobs) peaked at
+  17-27 %. Sound list and lock on two calls 32 calls apart, and the
+  firmware fingerprint check once per state (an inverted copy notices an
+  overwritten state) instead of at every look: 1-7 %.
+- **Scan one slot per call.** Looking at the other slots' memory (our MIDI
+  bus receiver's port scan, the sequencers' walk over the other effects'
+  info blocks) reads cold memory from five other areas; all in one call it
+  showed up as a 16-23 % MIDI part with no notes at all. Now one slot per
+  call (bus: a slot every 3 calls; info blocks: on the calls in a row
+  before the poll), each slot's result updated in place.
+- Cheap mean cuts: skip clearing and adding the output while no voice
+  runs (~1 % per effect, stopped); polling the MIDI input every second
+  call (~0.5-1 %) was dropped again for the fixed note-start delay above.
+
+**A chain meter settled it.** Every effect writes the time-stamp counter
+at the start of its call into a shared spot (spare words of the first
+effect's MIDI bus port), the last effect writes its end, and one effect
+with room to spare keeps the whole chain's time per call: mean, peak,
+calls over 90 / 100 %, each slot's share, and the period between chain
+starts (`src/common/cpuprobe/chainmeter.h`). The five-effect patch ran
+**84 % of a call on average**, with 7-12 % of calls over 100 %; the
+shortest period was exactly one call (32,653 cycles at 180 MHz) and the
+longest ~1.75: calls started late and caught up. So the mean had to come
+down, not only the peaks.
+
+| Step | Chain mean | Calls >= 100 % (of 8,192) |
+|---|---|---|
+| Start (two sound sources, warm voices) | 84 % | 600-1,000 |
+| Silent voices skipped again; drum players voice by voice (each voice's fields in registers over the 8 samples instead of loads and stores per sample: 24 -> 17 %) | 72-83 % | 300-750 |
+| Knob maxes checked every 8th call; drum cache check 64 instead of 256 samples per call | 71-76 % | 149-232 |
+| **One sound source for both sequencers** (a Floppy holds the song instead) | 51-55 % | 0 |
+| Channels per sender + a shared voice pool (less code) | 47-50 % | 0 |
+
+- **Every effect in a chain costs the OS ~3 % of a call** besides its own
+  work (a sound source stopped: ~4 % in the chain, ~1 % by its own meter).
+  One effect fewer often beats any optimization of the effects: one
+  sound source playing several senders (by MIDI channel, like a
+  multi-channel synth) cut the chain by ~20 %.
+- An overloaded chain also starved the pedal's USB: the pedal stopped
+  answering SysEx three times in an afternoon. End a measuring run on a
+  patch with stock effects only.

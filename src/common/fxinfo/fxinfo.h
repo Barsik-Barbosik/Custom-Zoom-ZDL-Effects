@@ -64,8 +64,10 @@
                                          * byte 2 low bits the publisher keeps (others leave them),
                                          * byte 3 flags (0) */
 #define FI_DATA4(knob, bits, keep) ((uint32_t)(knob) | (uint32_t)(bits) << 8 | (uint32_t)(keep) << 16)
-#define FI_FROM     5u                  /* count 1, width 4: the chain slot (0..5) whose MIDI bus messages
-                                         * it plays (a sound source paired with one sender), 255 = none */
+/* type 5: retired (a sound source's paired sender slot): senders keep to
+ * their own MIDI channels instead (midibus README) */
+#define FI_USER     6u                  /* count 0: a storage user (SongBox, MelodyBox): another user's
+                                         * owner range (the storage after it) ends at its slot */
 #define FI_K_MELODIC 0u                 /* sound kinds */
 #define FI_K_DRUMS   1u                 /* a drum kit (its notes' names: a later item type) */
 /* A 4-byte entry (kind + 3 name characters) as a word. */

@@ -1,24 +1,40 @@
 /*
- * SongBox -- chord song sequencer: bass and chords (electric piano or organ)
- * play a song edited on the pedal, DrumBox in the same patch follows it,
- * MelodyBox follows its clock (SS_CK_SYNC).
+ * SongBox -- chord song sequencer: bass and chords play a song edited on
+ * the pedal, DrumBox in the same patch follows it, MelodyBox follows its
+ * clock (SS_CK_SYNC).
  *
  * Knobs: page 1 the song menu Bar / Chord / Rhthm (Rhythm), page 2 Rhy1..3 (the
  * pattern each rhythm plays, one of patterns/patterns.json, or Randm: a
  * pattern picked per run of bars with that rhythm, again on every pass),
  * page 3 Tempo
- * (40..250 BPM), Bass and Keys (sets.py BASS / KEYS: an instrument and
- * its level, value = part * 20 + level, shown "OJ:70": 00 = off .. 95,
- * 50 = x1; drums follow at every level).
+ * (40..250 BPM), Bass and Keys (a sound of the sound source and its
+ * level, value = sound * 20 + level, shown "OJ:70": 00 = off .. 95, 50 =
+ * x1; drums follow at every level; at most SS_NSND sounds: the knob range
+ * laws end at max 211).
  *
- * Sound: bass + keys (sets.py + instruments/) play the saved song while the
- * footswitch is on (in a loop), added to the guitar.
- * Their 16ths swing like the DrumBox beat of the pattern.
+ * Sound: the bass (MIDI channel 3) and the chords (channel 4, three notes)
+ * go over the MIDI bus (src/common/midibus/midibus.h) to the sound source
+ * playing them (SndBank anywhere in the chain: it plays every sender),
+ * while its live info block (src/common/fxinfo/fxinfo.h) lists the
+ * channel; Bass / Keys go to it as Program
+ * Change (sound) + CC 7 (level) at a change and again after every look.
+ * Without one a part plays on SongBox's own simple voices (a sawtooth
+ * through a one-pole low-pass, as MelodyBox's; only the level is used,
+ * names "Sw"). Bass / Keys show the sound source's names (its fxinfo
+ * sound list). Played while the footswitch is on (in a loop), added to
+ * the guitar. The 16ths swing like the DrumBox beat of the pattern.
  *
  * The song (up to 128 bars, chord + rhythm each) is kept in RAM and saved
- * in Floppy as one packed token stream (songpack.h, zmenu.h stream mode).
- * More copies of Floppy in the chain (up to 4) hold a longer stream: 106
- * bits + 102 per extra copy; zmenu finds them as parts 1..4. Every edit
+ * as one packed token stream (songpack.h, zmenu.h stream mode) in the
+ * storage after SongBox: every live info block with a DATA item at the
+ * Floppy widths, nothing kept (Floppy, SndBank), in the owner range (the
+ * slots after SongBox up to the next storage user = a live block with a
+ * USER item, wrapping; SongBox publishes one). Up to 4 storage copies hold
+ * a longer stream: 106 bits + 102 per extra copy; zmenu finds them as
+ * parts 1..4 (ZM_S_FX: the first non-empty unmarked copy is part 1, the
+ * others get markers). The info blocks are looked at every SS_LOOK calls
+ * (the look before a poll one call earlier); after a patch change or a gap
+ * none counts until seen live again. Every edit
  * changes the candidate list `cand` and (re)starts the packer, which runs a
  * few steps per audio call (TSCL budget). When it finishes: fits and
  * decodes back to `cand` -> committed (`bars`) and written to Floppy;
@@ -67,6 +83,7 @@
 #define ZM_MAGIC 0x53505232u            /* 'SPR2' */
 #define ZM_FLOPPY_FXID 530u
 #define ZM_S_SELF ((7u << 24) | 521u)  /* own record word (= SS_ID): zm_s_poll touches no Floppy while being replaced */
+#define ZM_S_FX 1                       /* storage and storage users from fxinfo (ss_slist sets the masks) */
 /* Code that runs rarely (loads, packing, edits, knob reads): one copy in
  * .text, called from the audio function, instead of inlined into it (the
  * linker resolves the calls; their loops stay interruptible). */
@@ -76,12 +93,17 @@
 #define ZM_COLD(f) SS_COLD(f)
 #define SP_COLD(f) SS_COLD(f)
 #include "zmenu.h"
+#ifdef CH_STAMP
+#include "chainmeter.h"                 /* chain meter stamp, probe builds only */
+#endif
 #ifdef CP_FIELD
 #include "cpuprobe.h"                   /* load meter, probe builds only */
 #endif
 #include "songpack.h"
 #include "songbox_sound.h"              /* patterns + note steps, from proto.py */
 #include "songbox_drums.h"              /* per style: DrumBox beat, fills; swing amounts */
+#include "midibus.h"                    /* MIDI out: notes, Program Change, CC 7 */
+#include "fxinfo.h"                     /* sound source, storage, storage users; own USER item */
 
 /* DrumBox control (any known OS, MS pedals untested; DrumBox's follow mode,
  * ../drumbox/drumbox.c): DrumBox (SFX + 520) in
@@ -120,7 +142,7 @@
 ZM_EXPAND_PRAGMA(CODE_SECTION(SS_AUDIO_FUNC, ".audio"))
 ZM_EXPAND_PRAGMA(FUNC_INTERRUPT_THRESHOLD(SS_AUDIO_FUNC, 1))
 
-#define SS_MAGIC     0x53535556u       /* bump on a state layout change */
+#define SS_MAGIC     0x53535558u       /* "SSUX"; bump on a state layout change */
 /* Patch change (a gap between audio calls, as DrumBox's DB_AWAY_CYC): the
  * song starts again at bar 1 after SS_AWAY_HOLD calls of silence, which also
  * gives DrumBox time for its cache check (else beat 1 would be dropped). */
@@ -147,22 +169,31 @@ ZM_EXPAND_PRAGMA(FUNC_INTERRUPT_THRESHOLD(SS_AUDIO_FUNC, 1))
 #define SS_K_BASS   7u                  /* Bass, Keys: part * SS_LEVELS + level (sets.py) */
 #define SS_K_KEYS   8u                  /* level 0..19, shown x 5 (00..95), gain x 0.1 (50 = x1) */
 #define SS_POLL_CALLS 4096u             /* calls (~0.74 s) between slot / Floppy polls (a power of 2) */
-#define SS_INSTR_SETTLE 800u            /* calls (~145 ms) a Keys / Bass instrument stays put before it plays */
 #define SS_CLR_SEC  5513u               /* audio calls per second (44100 / 8) */
 #define SS_CLR_CALLS (5u * SS_CLR_SEC)  /* Clear: "YES 5" .. "YES 1", then cleared */
 
-/* One voice (inst_lib.py Voice). gate in 16ths, counts down. */
+/* One voice: a note's step and gate (in 16ths, counts down); the own
+ * voice's level, its target, low-pass and phase. */
 #define SS_VB 3u                        /* vk[SS_VB] = the bass voice */
+#define SS_CH0 2u                       /* MIDI bus channels: c 0 / 1 (bass / keys) = channel 3 / 4 (MelodyBox: 1, 2);
+                                         * bch: the source's CHANNELS item >> SS_CH0 */
 typedef struct {
-    float inc, p, p2, p3, env, menv, lp, lp2, bp, att, gate;
-    uint32_t trig;
-    uint32_t ip, ip2, ip3;              /* integer phases (2^32 = a cycle) */
+    float inc, env, tgt, lp, gate;
+    uint32_t trig, ip;                  /* a new note; phase (2^32 = a cycle) */
 } SsVoice;
-/* voice d := voice s, field by field (ss_run's register copy; no memcpy) */
-#define SS_VCOPY(d, s) ((d).inc = (s).inc, (d).p = (s).p, (d).p2 = (s).p2, (d).p3 = (s).p3, \
-    (d).env = (s).env, (d).menv = (s).menv, (d).lp = (s).lp, (d).lp2 = (s).lp2, (d).bp = (s).bp, \
-    (d).att = (s).att, (d).gate = (s).gate, (d).trig = (s).trig, (d).ip = (s).ip, (d).ip2 = (s).ip2, (d).ip3 = (s).ip3)
-#include "songbox_instr.h"              /* instrument records, Keys / Bass parts, from sets.py */
+#define SS_BLK      8u                  /* samples per call */
+#define SS_LEVELS   20u                 /* Bass / Keys value = sound * SS_LEVELS + level */
+#define SS_NSND     10u                 /* sounds used of a sound list (knob max 199: the range laws end at 211) */
+#define SS_V_ATT    0.25f               /* own voices: attack, env += (tgt - env) SS_V_ATT per call */
+#define SS_V_FALL   0.9998f             /* held note: tgt *= SS_V_FALL per call (~0.9 s) */
+#define SS_V_REL    0.97f               /* note off: env *= SS_V_REL per call (~6 ms) */
+#define SS_V_LP     0.25f               /* low-pass: lp += (saw - lp) SS_V_LP (~1.7 kHz) */
+#define SS_V_GAIN   0.06f               /* at level 10 (x1), as MelodyBox's own voice */
+#define SS_VEL      100u                /* note on velocity */
+#define SS_LOOK     256u                /* calls between info block looks (fxinfo FI_LOOK), a power of 2 */
+#define SS_PUB      64u                 /* calls between own info block publishes (<= fxinfo FI_PUB) */
+#define SS_NSLOT    6u                  /* slots looked at */
+#define SS_INSTR_NAMES_INIT "Sw"        /* Bass / Keys without a sound list: the own voice */
 #define SS_CH_END   0u                  /* Chord knob: END, 1..24 = chord + 1, Drums, Rest (last) */
 #define SS_CH_DRUMS 25u
 #define SS_CH_REST  26u
@@ -184,8 +215,7 @@ typedef struct {
  *   MENU), the fixed knob texts and STATUS's texts.
  * - SS_S_CHORD: chord names by bar code >> 1: roots 0..11, Rest 12,
  *   Drums 13.
- * - SS_S_INSTR: the part names (songbox_instr.h): chords parts, then bass
- *   parts. */
+ * - SS_S_INSTR: "Sw" (Bass / Keys without a sound list). */
 #define SS_S_KNOB   0u
 #define SS_S_WORD   15u
 #define SS_S_CHORD  41u
@@ -236,8 +266,6 @@ typedef struct {
  * as addend) instead of one per table. The generated headers give the
  * initializers; the old table names stay as aliases. */
 typedef struct {
-    uint32_t inst_pool[SS_NPOOL];
-    uint32_t wt_terms[SS_WT_NTERMS];
     uint32_t pat_names[SS_NPAT + 1u];
     float swing[4];
     int8_t bass_ofs[SS_NBASS * 2u];
@@ -247,24 +275,19 @@ typedef struct {
     uint8_t db_style[SS_NPAT * 2u];
     int8_t bdelta[16];
     uint8_t bar2[SS_NBAR2];
-    uint8_t wt_end[SS_WT_NEND];
-    uint8_t part_id[SS_NKEYI + SS_NBASSI];      /* chords parts, bass parts: record | table << 4 */
-    uint8_t part_lvl[SS_NKEYI + SS_NBASSI];     /* level * SS_LVL_DIV */
-    uint8_t inst_idx[SS_NINSTB];
     char strs[sizeof(SS_STRS_INIT)];
-    uint32_t inst_mask[SS_NREC];
 } SsConst;
 static const SsConst ss_c = {
-    SS_INST_POOL_INIT, SS_WT_TERMS_INIT, SS_PAT_NAMES_INIT,
-    SS_SWING_INIT, SS_BASS_OFS_INIT, SS_KEY_OFS_INIT, SS_PAT_INIT, SS_PAT_NOTES_INIT, SS_DB_STYLE_INIT, SS_BDELTA_INIT, SS_BAR2_INIT, SS_WT_END_INIT,
-    SS_PART_ID_INIT, SS_PART_LVL_INIT, SS_INST_IDX_INIT, SS_STRS_INIT, SS_INST_MASK_INIT
+    SS_PAT_NAMES_INIT,
+    SS_SWING_INIT, SS_BASS_OFS_INIT, SS_KEY_OFS_INIT, SS_PAT_INIT, SS_PAT_NOTES_INIT, SS_DB_STYLE_INIT, SS_BDELTA_INIT, SS_BAR2_INIT,
+    SS_STRS_INIT
 };
+/* The own info block's record (fxinfo.h): a storage user. */
+static const uint32_t ss_info[1] = { FI_ITEM(FI_USER, 0u, 0u) };
 /* SS_K: the tables' base. In the player code st->k (set each call): a load
  * from the state instead of an MVKL / MVKH pair with two .rela.dyn entries
  * per use; &ss_c where no state is at hand (the engine). */
 #define SS_K (&ss_c)
-#define ss_wt_terms    (SS_K->wt_terms)
-#define ss_part_lvl    (SS_K->part_lvl)
 #define ss_swing_amt   (SS_K->swing)
 #define ss_bass_ofs    (SS_K->bass_ofs)
 #define ss_key_ofs     (SS_K->key_ofs)
@@ -273,12 +296,8 @@ static const SsConst ss_c = {
 #define ss_db_style    (SS_K->db_style)
 #define ss_bdelta      (SS_K->bdelta)
 #define ss_bar2        (SS_K->bar2)
-#define ss_wt_end      (SS_K->wt_end)
-#define ss_part_id     (SS_K->part_id)
 #define ss_pat_names   (SS_K->pat_names)
 
-#include "instruments/inst_lib.h"
-#include "instruments/engine.c"         /* the instrument engine: ss_wt_build, ss_run */
 #undef SS_K
 #define SS_K (st->k)
 
@@ -330,9 +349,8 @@ typedef struct {
     float swing, slen;                  /* the drum bar's swing; this 16th's length (1 +- swing) */
     uint32_t swm;                       /* swing step bit: a step with step & swm lasts 1 - swing */
     uint32_t rseed, pass;               /* Randm: TSCL at the playback's start; passes through the song */
-    uint32_t psel[2], pwait[2], part[2];    /* Keys / Bass: part as last seen, calls since it moved; the part playing */
-    uint32_t pid[2];                    /* the parts' instruments (record | table << 4) */
-    float pg[2];                        /* the parts' gains (0: skipped) */
+    uint32_t psent[2];                  /* Keys / Bass: sound | level << 8 as last sent (~0: send) */
+    float pg[2];                        /* Keys / Bass: own voices' gains (0: skipped) */
     uint32_t tick, pfull, pscan, sec;   /* calls; this call polls the Floppies, scans the slots; ss_second's last scan */
     /* (every call's fields together, before the voices: fewer cache lines) */
     uint32_t dslot, dtgt, dbeat, dfill; /* DrumBox: slot, bar whose values are written, they */
@@ -341,16 +359,19 @@ typedef struct {
                                          * the run's start; this drum bar's look-ahead done */
     uint32_t cin, cpend;                /* count-in bars left; count-in at the next start */
     uint32_t lastCall, hold;            /* TSCL at the previous call; calls left stopped */
-    uint32_t wtn;                       /* wavetable rows built (SS_WT_ROWS: ready) */
     uint32_t patch;                     /* patch number last seen (G1on) */
     uint32_t ramp;                      /* last edit: patch | Floppies << 16; ~0 after a load */
     uint32_t retry;                     /* packs again after a failed verify */
     uint32_t dcol[SS_DB_TEMPO + 1u];    /* DrumBox columns as last written (ss_db_col) */
     SsVoice vk[4];                      /* keys 0..2, bass SS_VB */
-    float acc[8];                       /* ss_play: this call's bass + keys samples */
-    float sf[SS_BLK];                   /* ss_run's scratch */
-    SsInst inst[SS_NREC];               /* instrument records (unpacked by ss_wt_build) */
-    SsBlk blk[SS_NREC];                 /* their block steps (ss_wt_build) */
+    float acc[8];                       /* ss_play: this call's own voices' samples */
+    MbOut out;                          /* MIDI out (midibus.h) */
+    uint32_t bus, bch;                  /* the port is ours this call; channels our sound source plays */
+    uint32_t pnote[4], mnote[4];        /* per voice: note prepared (ss_trigger); held on the bus (0x80 | note) */
+    uint32_t fihb[SS_NSLOT], fiok;      /* info blocks: heartbeats at the last look; bit s: valid then */
+    uint32_t ssl;                       /* our sound source's slot at its last look (ss_slist) */
+    uint32_t src;                       /* sounds in our sound source's list (0: none, "Sw") */
+    uint32_t snm[SS_NSND];              /* its entries: kind, then up to 3 name characters */
     uint32_t w[SP_NWORDS];
     uint8_t bars[SP_MAX_BARS], cand[SP_MAX_BARS];
     uint8_t tmp[SP_MAX_BARS], trh[SP_MAX_BARS];
@@ -360,6 +381,10 @@ typedef struct {
 #ifdef CP_FIELD
     CpMeter cp;                         /* load meter (cpuprobe.h), probe builds only */
 #endif
+#ifdef SS_PARTS
+    CpMeter cpp[8];                     /* load probe: the call's parts (SS_PART) */
+    uint32_t cpq;                       /* TSCL at the last part's end */
+#endif
     uint32_t tail;                      /* SS_MAGIC again, the state's last word: another
                                          * effect's (smaller) state at the arena's end
                                          * overwrites it first */
@@ -367,14 +392,23 @@ typedef struct {
 
 static volatile SsState *ss_g = 0;      /* for the knob text callbacks */
 
+/* Load probe (SS_PARTS): part k's cycles into knob field k + 1 of the next
+ * slot's record row (its SndBank). */
+#ifdef SS_PARTS
+#define SS_PART(k) do { uint32_t tq_ = TSCL; st->cpp[k].slot = (uint32_t)ctx[0] + 2u; \
+    cp_endf(&st->cpp[k], tq_ - st->cpq, (k) + 1u); st->cpq = tq_; } while (0)
+#else
+#define SS_PART(k)
+#endif
+
 #ifdef SS_PROBE
 /* ------------------------------------------------------------------------
  * Load probe (build.py --probe, never a release build): TSCL cycles per
  * call of [0] the start up to zm_s_poll (checksums, OS check, slot scans),
  * [1] then up to the knob names (patch change, edits, packer, unpack,
- * jumps), [2] the knob names / STATUS texts, [3] the voice runs (ss_run,
- * all pieces), [4] the whole call up to zm_s_post, each as the peak and
- * the busiest 4096-call mean, in % of the time between calls. STATUS shows
+ * jumps), [2] the knob names / STATUS texts, [3] the own voices, [4] the
+ * whole call up to zm_s_post, each as the peak and the busiest 4096-call
+ * mean, in % of the time between calls. STATUS shows
  * [4], [1], [3] as its knob names "T60/22" "E30/2" "V25/11" (peak / mean;
  * [0], [2] not shown). Footswitch off clears them.
  * The meter sits just below the state.
@@ -483,12 +517,6 @@ static void ss_pm_rec(SsMeter *m, const ZmStream *z)
 #define SS_PM_BYTES 0u
 #endif
 
-/* The instruments' wavetables (songbox_instr.h, SS_WT_WORDS words) below
- * the state (and the probe's meter). Built SS_WT_STEP rows per call
- * (ss_wt_build) while the song waits; again after a patch change (ctx[3] is
- * lent out to other patches). Each word reads as a tiny float. */
-#define SS_WT_BYTES (SS_WT_WORDS * 4u)
-#define SS_WT_OF(st) ((uint32_t *)(((uintptr_t)(st) - SS_PM_BYTES - SS_WT_BYTES) & ~(uintptr_t)7u))
 
 
 SS_COLD(ss_sum)
@@ -606,7 +634,7 @@ static inline void ss_fresh(SsState *st, unsigned int *ctx)
     st->full = 0u; st->err = 0u; st->retry = 0u;
     st->clr = 0u; st->clrd = 0u; st->cdone = 0u;
     st->play = 0u; st->fire = 0u;
-    st->lastCall = 0u; st->hold = 0u; st->patch = 0xFFFFFFFFu; st->wtn = 0u;
+    st->lastCall = 0u; st->hold = 0u; st->patch = 0xFFFFFFFFu;
     st->ms[SS_OPT_OCT] = 1u; st->ms[SS_OPT_CPB] = 0u;
     st->fset = 0u; st->dbar = 0u;
     for (i = 0u; i < sizeof(SsVoice) * 4u; ++i) ((volatile uint8_t *)st->vk)[i] = 0u;
@@ -809,6 +837,7 @@ SS_COLD(ss_trigger)
 static void ss_trigger(SsState *st, uint32_t j, uint32_t note, float gate)
 {
     float inc = SS_INC0;
+    st->pnote[j] = note;                /* note 0 = MIDI 0 (SS_INC0: 8.18 Hz) */
     while (note >= 12u) { note -= 12u; inc *= 2.0f; }
     for (; note; --note) inc *= SS_SEMI;    /* equal temperament, as proto.py's FREQ */
     st->pinc[j] = inc;
@@ -1009,6 +1038,36 @@ static void ss_events(SsState *st, const float *params, uint32_t bar, uint32_t s
     }
 }
 
+/* Voice j's note (0 = off) on the bus: keys channel 4, bass channel 3,
+ * while our sound source plays that channel; the held note's note off
+ * first. Only into the own port (st->bus). */
+SS_COLD(ss_note)
+static void ss_note(SsState *st, uint32_t j, uint32_t note)
+{
+    uint32_t c = j < SS_VB ? 1u : 0u;
+    MbOut *mo = &st->out;
+    if (!st->bus) return;
+    if (st->mnote[j]) mb_out_msg(mo, (0x80u + SS_CH0) | c, st->mnote[j], 64u);
+    st->mnote[j] = 0u;
+    if (note && (st->bch >> c & 1u)) {
+        mb_out_msg(mo, (0x90u + SS_CH0) | c, note, SS_VEL);
+        st->mnote[j] = 0x80u | note;
+    }
+}
+
+/* Keys (j 0, channel 4) / Bass (j 1, channel 3): sound ki as Program
+ * Change, level bi as CC 7 ((level * 107) >> 4: 19 -> 127), while our
+ * sound source plays the channel. */
+SS_COLD(ss_pcc)
+static void ss_pcc(SsState *st, uint32_t j, uint32_t ki, uint32_t bi)
+{
+    uint32_t c = j ? 0u : 1u;
+    if (!(st->bus && (st->bch >> c & 1u)) || mb_out_room(&st->out) < 5u) return;
+    mb_out_msg(&st->out, (0xC0u + SS_CH0) | c, ki, 0u);
+    mb_out_msg(&st->out, (0xB0u + SS_CH0) | c, 7u, (bi * 107u) >> 4);
+    st->psent[j] = ki | bi << 8;
+}
+
 /* The step's events into the voices: prepared by the look-ahead, else
  * now. Small, so the note start's call reads little cold code. */
 SS_COLD(ss_apply)
@@ -1028,6 +1087,7 @@ static void ss_apply(SsState *st, const float *params)
         SsVoice *v = &st->vk[j];
         if (a & 2u) { v->inc = st->pinc[j]; v->gate = st->pgate[j]; v->trig = 1u; }
         else if (a & 1u) v->gate = 0.0f;
+        if (a & 3u) ss_note(st, j, a & 2u ? st->pnote[j] : 0u);
     }
     st->arp = st->parp;
     st->alast = st->palast;
@@ -1265,12 +1325,68 @@ wr:
     ss_db_col(st, t, SS_DB_LENA, la, 0u);
 }
 
-/* 8 samples of bass + keys added to both channels of ctx[5]. The sequencer
- * steps sample by sample; an event (a 16th is thousands of samples long: at
- * most one per call) takes effect at the start of the call, up to 7 samples
- * early (proto.py's renderer: at its sample). Then each voice runs once over
- * the 8 samples (ss_run: the voice in registers), summed in st->acc in the
- * voice order of one sample at a time. */
+/* The other slots' live info blocks (fxinfo.h; live = valid at the
+ * previous look too and the heartbeat moved since), slot s on this call
+ * (the slots on SS_NSLOT calls in a row: one block's cold reads per call),
+ * its bits updated in place: a DATA item at the Floppy widths, nothing
+ * kept -> storage (zm.fxst); a USER item -> a storage user (zm.fxus); a
+ * block whose CHANNELS item has our channels (3, 4): our sound source
+ * (ssl) -> its CHANNELS (bch) and its first sound list (src, snm); the
+ * source's slot without that: no source. Keys / Bass are sent again after the last
+ * slot. A patch change or a gap clears the bits (fiok 0: no block counts
+ * until seen live again). */
+SS_COLD(ss_slist)
+static void ss_slist(SsState *st, uint32_t d3, uint32_t me, uint32_t s)
+{
+    uint32_t a, p, q, w, hb, e, i, bc = 0u, sn = 0u, pl = 0u, ty = 0u, m = ~(1u << s);
+    a = s == me ? 0u : fi_at_slot(d3, me, s);
+    hb = a ? ((const FiHdr *)(uintptr_t)a)->hb : st->fihb[s];
+    e = a && (st->fiok >> s & 1u) && hb != st->fihb[s];    /* live */
+    st->fiok = (st->fiok & m) | (uint32_t)(a != 0u) << s;
+    st->fihb[s] = hb;
+    if (e) {
+#pragma UNROLL(1)
+        for (p = fi_first(a); p < a; p = q) {   /* one walk; the first item of each type counts */
+            q = fi_next(p);
+            w = *(const uint32_t *)(uintptr_t)p;
+            if ((w & 255u) == FI_END || q > a) break;
+            if ((w & 255u) >= 8u || (ty >> (w & 255u) & 1u)) continue;
+            ty |= 1u << (w & 255u);
+            w &= 0xFFFFFFu;
+            if (w == FI_ITEM(FI_CHANNELS, 1u, 4u)) bc = *(const uint32_t *)(uintptr_t)(p + 4u);
+            else if ((w & 0xFF00FFu) == FI_ITEM(FI_SOUNDS, 0u, 4u)) sn = p;
+            else if (w == FI_ITEM(FI_DATA, 9u, 4u)) {
+                pl = 1u;
+#pragma UNROLL(1)
+                for (i = 0u; i < 9u; i++)
+                    if (*(const uint32_t *)(uintptr_t)(p + 4u + 4u * i) != ((i + 1u) | (uint32_t)zm_s_wid[i] << 8))
+                        pl = 0u;
+            }
+        }
+    }
+    st->zm.fxst = (st->zm.fxst & m) | pl << s;
+    st->zm.fxus = (st->zm.fxus & m) | (ty >> FI_USER & 1u) << s;
+    if (bc >> SS_CH0 & 3u) {            /* our sound source: plays our channels */
+        st->ssl = s;
+        st->bch = bc >> SS_CH0;
+        e = sn ? *(const uint32_t *)(uintptr_t)sn >> 8 & 255u : 0u;
+        if (e > SS_NSND) e = SS_NSND;
+#pragma UNROLL(1)
+        for (i = 0u; i < e; i++) st->snm[i] = *(const uint32_t *)(uintptr_t)(sn + 4u + 4u * i);
+        st->src = e;
+    } else if (st->ssl == s) {          /* it was: gone */
+        st->bch = 0u;
+        st->src = 0u;
+    }
+    if (s == SS_NSLOT - 1u)
+        st->psent[0] = st->psent[1] = ~0u;  /* Keys / Bass again (the source may have restarted) */
+}
+
+/* One call of the player: the sequencer steps sample by sample; an event
+ * (a 16th is thousands of samples long: at most one per call) takes effect
+ * at the start of the call, up to 7 samples early (proto.py's renderer: at
+ * its sample): notes to the sound source over the bus, or the own voices
+ * (8 samples, summed in st->acc, added to both channels of ctx[5]). */
 ZM_INLINE(ss_play)
 static inline void ss_play(SsState *st, unsigned int *ctx)
 {
@@ -1280,9 +1396,8 @@ static inline void ss_play(SsState *st, unsigned int *ctx)
     uint32_t i, j, ki, bi, lm, ev;
 
     if (st->hold) st->hold--;                       /* after a patch change */
-    if (params[0] < 0.5f || st->pn == 0u || st->hold
-        || st->wtn < SS_WT_ROWS) {
-        st->play = 0u;                              /* stopped (or the wavetable not built yet) */
+    if (params[0] < 0.5f || st->pn == 0u || st->hold) {
+        st->play = 0u;                              /* stopped */
     } else if (!st->play) {                         /* start at bar 1 */
         st->play = 1u; st->bar = 0u; st->dbar = 0u; st->step = 0u; st->stepPh = 0.0f; st->fire = 1u;
         st->pkey = SS_EV_NONE; st->pla = 1u;        /* no events prepared */
@@ -1308,27 +1423,17 @@ static inline void ss_play(SsState *st, unsigned int *ctx)
 #endif
     j = ss_tempo(st, zm_s_fw(&st->zm), params);             /* 0 = Pedal */
     inc = (j ? (float)(39u + j) : ss_pedal_bpm(zm_s_fw(&st->zm))) * SS_STEP_PER_BPM;
-    /* Keys (j 0), Bass (j 1): value = part * 20 + level. The level acts at
-     * once; the part changes once the knob has settled (turning it through
-     * parts would switch the playing notes at every step: clicks) */
+    /* Keys (j 0), Bass (j 1): value = sound * 20 + level: to the sound
+     * source at a change (ss_pcc), the level for the own voices */
 #pragma UNROLL(1)
     for (j = 0u; j < 2u; ++j) {
-        bi = zm_knob(params[5u + (j ? SS_K_BASS : SS_K_KEYS)],
-                     (j ? SS_NBASSI : SS_NKEYI) * SS_LEVELS - 1u);
-        ki = (bi * 205u) >> 12;                     /* part: bi / 20 (sets.py checks the range) */
+        bi = zm_knob(params[5u + (j ? SS_K_BASS : SS_K_KEYS)], SS_NSND * SS_LEVELS - 1u);
+        ki = (bi * 205u) >> 12;                     /* sound: bi / 20, exact below 1024 */
         bi -= ki * SS_LEVELS;                       /* level */
-        if (ki != st->psel[j]) {
-            st->psel[j] = ki;
-            st->pwait[j] = 0u;
-        } else if (st->pwait[j] < SS_INSTR_SETTLE && ++st->pwait[j] == SS_INSTR_SETTLE) {
-            st->part[j] = ki;
-        }
-        ki = st->part[j] + (j ? SS_NKEYI : 0u);     /* chords parts, then bass parts */
-        st->pid[j] = ss_part_id[ki];                /* record | table << 4 */
-        st->pg[j] = (float)(ss_part_lvl[ki] * bi) * (0.1f / SS_LVL_DIV);
+        st->pg[j] = (float)bi * (0.1f * SS_V_GAIN);
+        if ((ki | bi << 8) != st->psent[j]) ss_pcc(st, j, ki, bi);
     }
     kg = st->pg[0]; bg = st->pg[1];
-    ki = st->pid[0]; bi = st->pid[1];
     lm = 15u >> st->ms[SS_OPT_CPB];                 /* song bar line: step & lm == 0 */
 
     for (i = 0u; i < 8u; ++i) st->acc[i] = 0.0f;
@@ -1381,29 +1486,53 @@ static inline void ss_play(SsState *st, unsigned int *ctx)
     if (ev == 1u) SS_PM_OF(st)->ec = SS_PM_OF(st)->cur[7] = TSCL - te;
     SS_PM_OF(st)->info = st->step | ev << 4 | (st->bar & 127u) << 6; }
 #endif
+    SS_PART(6);                         /* (probe: drums, tempo, PC / CC, sequencer) */
 #ifdef SS_PROBE
     { uint32_t tv = TSCL;
 #endif
-    for (j = 0u; j < 4u; ++j) {                 /* keys 0..2, then the bass */
+    /* the voices: the gate counts down (a note's end: note off on the bus);
+     * a part our sound source plays skips the own voice: a sawtooth through
+     * a one-pole low-pass, level stepped once per call, ramped over the 8
+     * samples */
+    for (j = 0u; j < 4u; ++j) {
         SsVoice *v = &st->vk[j];
-        /* skipped: a part at level 0 only; a voice released and faded out
-         * runs on silently, so its table lines, records and this code
-         * stay in the cache for the next note start */
-        if ((j < SS_VB ? kg : bg) > 0.0f)
-            ss_run(v, &st->inst[(j < SS_VB ? ki : bi) & 15u], &st->blk[(j < SS_VB ? ki : bi) & 15u],
-                   j < SS_VB ? kg : bg, inc, st->acc,
-                   SS_WT_OF(st) + ((j < SS_VB ? ki : bi) >> 4) * SS_WT_ROWS, st->sf);
+        float g = j < SS_VB ? kg : bg, e0 = v->env, e, de, lp = v->lp, x;
+        uint32_t ph = v->ip, pi;
+        if (v->trig) { v->trig = 0u; v->tgt = 1.0f; }
+        if (v->gate > 0.0f) {
+            v->tgt *= SS_V_FALL;
+            e = e0 + (v->tgt - e0) * SS_V_ATT;
+        } else
+            e = e0 * SS_V_REL;
+        v->gate -= inc * (float)SS_BLK;
+        v->env = e;
+        if (v->gate <= 0.0f && st->mnote[j]) ss_note(st, j, 0u);   /* the note's length is over */
+        if (st->bch >> (j < SS_VB ? 1u : 0u) & 1u) continue;
+        if (g > 0.0f && (e0 > 1e-5f || e > 1e-5f)) {
+            de = (e - e0) * 0.125f;
+            pi = (uint32_t)(int)(v->inc * 2147483648.0f) << 1;
+            for (i = 0u; i < SS_BLK; ++i) {
+                ph += pi;
+                x = (float)(int)ph * (1.0f / 2147483648.0f);
+                lp += (x - lp) * SS_V_LP;
+                e0 += de;
+                st->acc[i] += lp * e0 * g;
+            }
+            v->ip = ph;
+            v->lp = lp;
+        }
     }
 #ifdef SS_PROBE
     SS_PM_OF(st)->cur[3] += TSCL - tv; }
 #endif
     for (i = 0u; i < 8u; ++i) {
-        s = st->acc[i];                 /* the part gains are in (the old Volume's x2 limit) */
+        s = st->acc[i];                 /* the own voices (the old Volume's x2 limit) */
         if (s > 1.98f) s = 1.98f;
         if (s < -1.98f) s = -1.98f;
         fx[i] += s;
         fx[8u + i] += s;
     }
+    SS_PART(7);                         /* (probe: voices, note offs, output) */
 }
 
 /* Byte n of a knob name (<= 7 characters + NUL), written only when it
@@ -1494,6 +1623,9 @@ void SS_AUDIO_FUNC(unsigned int *ctx)
     uint32_t tq;                        /* TSCL at the end of the last part */
 #endif
     *magicDst = *magicSrc;
+#ifdef CH_STAMP
+    ch_stamp(ctx, TSCL);               /* chain meter: slot start */
+#endif
 #ifdef SS_X2
     /* cost probe: pass-through only (ctx[5] untouched); the test is never
      * false (slot < 1000) but unknown to the compiler: all code stays */
@@ -1515,8 +1647,9 @@ void SS_AUDIO_FUNC(unsigned int *ctx)
     if (!desc) return;
     base = (uintptr_t)desc[0];
     end = (uintptr_t)desc[1];
-    if (base == 0u || end <= base + sizeof(SsState) + 8u + SS_PM_BYTES + SS_WT_BYTES) return;
-    /* state at the arena's end (a following delay reads the start first) */
+    end = (end & ~(uintptr_t)7u) - FI_TOP - FI_AREA;     /* the MIDI port and the info block */
+    if (base == 0u || end <= base + sizeof(SsState) + 8u + SS_PM_BYTES) return;
+    /* state at the arena's end below them (a following delay reads the start first) */
     st = (SsState *)((end - sizeof(SsState)) & ~(uintptr_t)7u);
 #ifdef SS_PROBE
     pm = SS_PM_OF(st);
@@ -1539,6 +1672,9 @@ void SS_AUDIO_FUNC(unsigned int *ctx)
     if (st->magic != SS_MAGIC
         || (t0 - st->lastCall > SS_AWAY_CYC && st->tail != SS_MAGIC)) ss_fresh(st, ctx);
     st->k = &ss_c;
+#ifdef SS_PARTS
+    st->cpq = t0;
+#endif
     /* Floppies (pfull: zm_s_poll) and the other slots (pscan: SongBox,
      * DrumBox; OS memory reads) every SS_POLL_CALLS calls, on two calls in
      * turn (one call's peak), and both after a reset, a gap or a patch
@@ -1554,21 +1690,36 @@ void SS_AUDIO_FUNC(unsigned int *ctx)
     zm_s_keep(&st->zm, ctx);
     ch = st->zm.ft ? ZM_U32(st->zm.ft->patch) : st->patch;    /* the patch number */
     away = t0 - st->lastCall > SS_AWAY_CYC || ch != st->patch;
+    if (away) {                         /* another chain: no info block counts until seen live again */
+        st->fiok = 0u;
+        st->zm.fxst = 0u;
+        st->zm.fxus = 0u;
+        st->bch = 0u;
+        st->src = 0u;
+    }
+    SS_PART(0);                         /* (probe: entry, zm_s_keep) */
     i = away || st->zm.magic != ZM_MAGIC || (st->hold | st->cin) != 0u;
     st->tick++;
     st->pfull = i || (st->lreq | st->vreq) != 0u || (st->tick & (SS_POLL_CALLS - 1u)) == 0u;
     st->pscan = i || (st->tick & (SS_POLL_CALLS - 1u)) == 1u;
+    i = (st->tick & (SS_LOOK - 1u)) - (SS_LOOK - SS_NSLOT);
+    if (i < SS_NSLOT)                   /* the last slot on the call before a poll too */
+        ss_slist(st, (uint32_t)ctx[3], st->zm.slot, i);
     i = st->pfull ? zm_s_poll(&st->zm, ctx) : 0u;
     if (ss_second(st)) {                /* a second copy: passive; polled afresh */
         st->zm.magic = 0u;              /* (and the Floppy loaded) once it is the first */
         st->zm.posts = 0u;
         goto out;                       /* (one function end: a return costs code) */
     }
-    ss_g = st;                          /* the active copy (knob texts) */
+    SS_PART(1);                         /* (probe: info look, storage poll) */
+    ss_g = st;                         /* the active copy (knob texts) */
+    st->bus = mb_out_tick(&st->out, ctx, MB_F_OUT) ? 1u : 0u;  /* MIDI out (our slot: not being replaced) */
+    if ((st->tick & (SS_PUB - 1u)) == 3u) fi_publish(ctx, ss_info, 1u);   /* a storage user */
     if (i) {
         zm_s_get(&st->zm, st->w);
         st->lreq = 1u;
     }
+    SS_PART(2);                         /* (probe: MIDI out, info publish) */
 #ifdef SS_PROBE
     tq = TSCL;
     pm->cur[0] = tq - t0;
@@ -1587,14 +1738,12 @@ void SS_AUDIO_FUNC(unsigned int *ctx)
         st->packing = SS_PK_IDLE;
         st->vreq = 0u;
         st->zm.magic = 0u;
-        st->wtn = 0u;
     }
     if (away) {
         st->rsk = ~st->rsk;             /* ss_style's run starts again */
         st->play = 0u;
         st->hold = SS_AWAY_HOLD;
         st->cpend = 1u;                 /* count in (if DrumBox is there) */
-        st->wtn = 0u;                   /* the wavetable again (ctx[3] lent out) */
         /* MENU settings: OCTAVE, CH/BAR the Floppy's (a load this call
          * overrides them), defaults without Floppy */
         ss_ms_set(st, st->zm.nparts ? st->fset : 0u);
@@ -1664,13 +1813,14 @@ void SS_AUDIO_FUNC(unsigned int *ctx)
         st->last[SS_K_CHORD] = ch;
         st->last[SS_K_RHYTHM] = rh;
     }
+    SS_PART(3);                         /* (probe: state checks, edits, packer, load) */
     /* Page 1 knob maxes (descriptor +0x0C) follow the values each knob can
      * reach now: the OS draws a knob at value / max and stops a turned knob
      * at max. Bar MENU..STATUS (at least 2: max 1 draws an on/off switch),
      * Chord the MENU options or END..Rest, Rhythm NO / YES on TRIM, CLEAR
-     * (max 1: a switch). The jumps above stay as the fallback. Every call
-     * (own descriptor, written only when changed). */
-    {
+     * (max 1: a switch), Bass / Keys the sound list's sounds x 20 levels. The jumps above stay as the fallback. Every
+     * 8th call (own descriptor, written only when changed; its reads cost ~2 % of a call every call). */
+    if ((st->tick & 7u) == 6u) {
         volatile unsigned int *d = (volatile unsigned int *)ZM_DESC;
         uint32_t mb = ss_limit(st->n, st->used, st->cap, st->cn) + 1u;
         uint32_t mc = st->sel == 0u ? SS_NOPT - 1u : SS_CH_REST;
@@ -1679,7 +1829,11 @@ void SS_AUDIO_FUNC(unsigned int *ctx)
         if (!st->lreq && d[12u * (2u + SS_K_BAR) + 3u] != mb) d[12u * (2u + SS_K_BAR) + 3u] = mb;
         if (d[12u * (2u + SS_K_CHORD) + 3u] != mc) d[12u * (2u + SS_K_CHORD) + 3u] = mc;
         if (d[12u * (2u + SS_K_RHYTHM) + 3u] != mr) d[12u * (2u + SS_K_RHYTHM) + 3u] = mr;
+        mr = (st->src ? st->src : 1u) * SS_LEVELS - 1u;    /* Bass / Keys: the sound list (none: the level) */
+        if (d[12u * (2u + SS_K_BASS) + 3u] != mr) d[12u * (2u + SS_K_BASS) + 3u] = mr;
+        if (d[12u * (2u + SS_K_KEYS) + 3u] != mr) d[12u * (2u + SS_K_KEYS) + 3u] = mr;
     }
+    SS_PART(4);                         /* (probe: knob maxes) */
 #ifdef SS_PROBE
     i = TSCL;
     pm->cur[1] = i - tq;
@@ -1720,16 +1874,10 @@ void SS_AUDIO_FUNC(unsigned int *ctx)
         ss_name(st, k, nm);
     }
     if (st->full) st->full--;
+    SS_PART(5);                         /* (probe: redraw key, knob names) */
 #ifdef SS_PROBE
     pm->cur[2] = TSCL - tq;
 #endif
-    if (st->wtn > SS_WT_ROWS) st->wtn = 0u;            /* (overwritten while lent out) */
-    if (st->wtn < SS_WT_ROWS) {
-        i = SS_WT_ROWS - st->wtn;
-        if (i > SS_WT_STEP) i = SS_WT_STEP;
-        ss_wt_build(st->k, SS_WT_OF(st), st->wtn, i, (uint32_t *)st->inst, st->blk);
-        st->wtn += i;
-    }
 #ifdef SS_X3
     /* cost probe: all but the player (sequencer, voices, DrumBox control);
      * never false, unknown to the compiler (see SS_X2) */
@@ -1747,8 +1895,8 @@ void SS_AUDIO_FUNC(unsigned int *ctx)
 #else
     ss_play(st, ctx);
 #endif
-#ifdef CP_FIELD
-    cp_end(&st->cp, TSCL - t0);         /* (calls that leave early to out: not counted) */
+#if defined(CP_FIELD) && !defined(SS_PARTS)
+    cp_end(&st->cp, TSCL - t0);        /* (calls that leave early to out: not counted) */
 #endif
 out:
     zm_s_post(&st->zm);                 /* last: the OS call ends the function */
@@ -1786,12 +1934,16 @@ static int ss_text(uint32_t k, uint32_t v, char *s)
             s[n] = (char)(t + (t < 11u ? '0' - 1u : t < 37u ? 'A' - 11u : 'a' - 37u));
         s[n] = 0;
         return n;
-    } else if (k >= SS_K_BASS) {        /* Bass / Keys: "PB:70" (part name, level x 5) */
-        t = k == SS_K_BASS ? SS_NBASSI : SS_NKEYI;
+    } else if (k >= SS_K_BASS) {        /* Bass / Keys: "PB:70" (the list's name, level x 5), "Sw:70" */
         for (; v >= SS_LEVELS; v -= SS_LEVELS) ++h;
-        if (h >= t) { h = t - 1u; v = SS_LEVELS - 1u; }
-        w = SS_S_INSTR + h + (k == SS_K_BASS ? SS_NKEYI : 0u);
+        w = SS_S_INSTR;
         lv = v;
+        if (st && h < st->src) {        /* the entry's name characters (fxinfo v1: bytes 1..3) */
+            t = st->snm[h];
+            for (; n < 3 && (t >> (8 * n + 8) & 255u) >= 0x20u; ++n) s[n] = (char)(t >> (8 * n + 8));
+            s[n++] = ':'; s[n++] = (char)('0' + (lv >> 1)); s[n++] = (char)('0' + 5u * (lv & 1u)); s[n] = 0;
+            return n;
+        }
     } else if (k == SS_K_TEMPO) {       /* "Pedal", BPM (the table word may carry the clock: SS_CK_SYNC) */
         v &= 0xFFu;
         if (v == 0u) w = SS_S_WORD + SS_W_PEDAL;

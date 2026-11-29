@@ -1,51 +1,52 @@
-# SndBank — sound source for MelodyBox (in development)
+# SndBank — sound source for MelodyBox and SongBox (in development)
 
-SndBank (`SndBank`, SFX 531) plays the notes MelodyBox sends to it. Put it
-after MelodyBox in the same patch; it finds its notes by itself. On its own
-it is silent and passes the audio through.
+SndBank (`SndBank`, SFX 531) plays the notes MelodyBox and SongBox send to
+it. Put one SndBank anywhere in the same patch; it finds its notes by
+itself. On its own it is silent and passes the audio through.
 
 The notes come over the [MIDI bus](../common/midibus/README.md). SndBank
-plays the **nearest sender before it** in the chain (wrapping around the
-end), so one patch can hold one SndBank per sender, e.g.
-`SongBox | SndBank | MelodyBox | SndBank` (SongBox doesn't send yet).
-Messages from other senders are ignored. Channel 1 plays voice 1, channel
-2 voices 2-4 (for chords: a new note takes a free voice, else the next in
-turn). A new sender, or the sender gone, ends the held notes.
+works like a multi-channel MIDI synth: it plays channels 1-4 from every
+sender, and each sending effect keeps to its own channels (MelodyBox 1
+and 2, SongBox 3 and 4). One SndBank serves all of them, e.g.
+`SongBox | Floppy | MelodyBox | SndBank | DrumBox`: every effect in a
+chain costs the pedal some DSP time of its own, and a second SndBank made
+that patch crackle. Its 8 voices are shared: a note takes a free voice,
+else the oldest one. A sender gone from the chain ends its notes.
 
-- **Sounds:** SongBox's instruments, four voices (channel 1: one, channel
-  2: three; MelodyBox's tracks play one note at a time each): PB, Tr (bass) and OJ, OR, EP, Mr,
+- **Sounds:** SongBox's instruments, 8 voices shared by the channels
+  (MelodyBox's tracks play one note at a time each, SongBox's bass one and
+  its chords three): PB, Tr (bass) and OJ, OR, EP, Mr,
   Kl, Sy, Pk (SongBox's other bass sounds OJ, OR, Sy are the same
-  instruments as these, so they are left out). The sound and volume (00 … 95, 50 = normal) of
-  each channel are stored in SndBank's own knobs; MelodyBox sets them. A
-  new volume plays at once, a new sound from the next note. A sender may
-  also send Program Change (sound 0 … 8 in the order below) and CC 7
-  (volume) on a channel: they override the stored setting until the sender
-  changes. Voices that are silent are not computed (less DSP load).
-- **No knobs to play with.** The knobs hold MelodyBox's saved melody
-  (after MelodyBox's own knobs) and the two tracks' sounds and volumes, and are
-  locked: a turn springs back. Each is named `Data` and shows
+  instruments as these, so they are left out). The sender sets each
+  channel's sound with Program Change (sound 0 … 8 in this order) and its
+  volume with CC 7; the sender keeps these settings itself. Until they
+  arrive a channel plays PB at normal volume. A new volume plays at once,
+  a new sound from the next note. Voices that are silent are not computed
+  (less DSP load).
+- **No knobs to play with.** All 9 knobs are storage for the sender's song
+  or melody (like a Floppy) and are locked: a turn springs back. Each is named `Data` and shows
   `Data`.
-- **Sound list:** SndBank publishes its sounds' names, its channels and
-  the slot of the sender it plays as an
-  [info block](../common/fxinfo/README.md); MelodyBox shows these names in
-  SOUND1 / SOUND2 and plays its own voice when no SndBank plays it.
+- **Sound list:** SndBank publishes its sounds' names and its channels as
+  an [info block](../common/fxinfo/README.md); MelodyBox and SongBox show
+  these names and play their own voice when no SndBank plays their
+  channels.
 - **Footswitch off:** silent.
 
 Status: the voices, the sounds and their volumes work on the B1Xon 1.30
-(G1on family), with the notes over the MIDI bus (with MelodyBox; the
-chords channel and Program Change / CC 7 wait for SongBox's sender). Untested on the MS pedals. The sound engine is
+(G1on family), with the notes over the MIDI bus from MelodyBox and
+SongBox together (one SndBank, a 5-effect patch without crackle). Untested
+on the MS pedals. The sound engine is
 SongBox's, unchanged.
 
 ## Files
 
 | File | Purpose |
 |---|---|
-| `sndbank.c` | Audio function `Fx_SFX_SndBank`: MIDI in (channels 1, 2, its sender), SongBox's engine (four voices), knob lock |
-| `build.py` | Builds `SndBank.ZDL` (`--out` required until the first release; `--cpuprobe`: load meter, test builds only) |
+| `sndbank.c` | Audio function `Fx_SFX_SndBank`: MIDI in (channels 1-4, every sender), SongBox's engine (8 shared voices), knob lock |
+| `build.py` | Builds `SndBank.ZDL` (`--out` required until the first release; `--cpuprobe` / `--cpuparts` / `--chain`: load meters, test builds only) |
 
 Shared code: `src/common/midibus/midibus.h` (MIDI in),
 `src/common/fxinfo/fxinfo.h` (the sound list),
-`src/common/notebus/notebus.h` (the voice settings format),
 `src/common/zmenu/zmenu.h` (firmware table), `src/songbox/instruments/`
 (the engine) and `src/songbox/songbox_instr.h` (its tables, generated by
 SongBox's build).

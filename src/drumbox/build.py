@@ -15,6 +15,7 @@ Usage:
   python -B build.py --out P    # write the ZDL to P instead
   python -B build.py --gid 7 --out P   # another category (7 = SFX), for testing
   python -B build.py --probe --out P   # load probe: cycle meter + beep report at Level 0 (DB_PROBE)
+  python -B build.py --chain --out P   # chain meter: the chain's time per call (chainmeter.h, CH_LAST)
   python -B build.py --no-follow       # without follow mode (DB_FOLLOW: knobs driven by another effect)
   ZDL_MATERIALIZE_INIT_MAX_CALLS=0 python -B build.py   # init frame + ctx[34] only (bisect)
 """
@@ -134,6 +135,11 @@ def main() -> None:
             sys.exit("[drumbox] --cpuprobe needs --out (probes never go to dist/)")
         # load meter in Floppy knob 2 (src/common/cpuprobe/cpuprobe.h)
         cflags += ["--define=CP_FIELD=2", f"--include_path={PROJECT / 'src' / 'common' / 'cpuprobe'}"]
+    if "--chain" in args:
+        if "--out" not in sys.argv:
+            sys.exit("[drumbox] --chain needs --out (probes never go to dist/)")
+        # chain meter: DrumBox (last slot) ends the chain's time (src/common/cpuprobe/chainmeter.h)
+        cflags += ["--define=CH_LAST=1", f"--include_path={PROJECT / 'src' / 'common' / 'cpuprobe'}"]
     follow = "--no-follow" not in args
     if follow:
         # follow mode: a song sequencer in the chain may drive the knobs
