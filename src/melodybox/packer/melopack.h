@@ -134,7 +134,7 @@ static uint32_t mp_next(uint32_t a, uint32_t sb)
  * code (0 Pedal, 1..211). */
 MP_COLD(mp_unpack)
 static uint32_t mp_unpack(const uint32_t *w, uint32_t parts, uint32_t sb, volatile uint8_t *g1,
-                          volatile uint8_t *g2, uint32_t *step8, uint32_t *tempo)
+                          volatile uint8_t *g2, uint32_t *step8, uint32_t *tempo, volatile uint32_t *used)
 {
     uint32_t key, ntok, nt = 0u, a = MP_OWN_START, n, dt, p, L, rleft, rdist, trk;
     uint32_t t, e, x, i, dist, ln, v;
@@ -283,6 +283,7 @@ static uint32_t mp_unpack(const uint32_t *w, uint32_t parts, uint32_t sb, volati
             }
         }
     }
+    if (used) *used = MP_OWN_START + 3u * nt;
     return n;
 }
 

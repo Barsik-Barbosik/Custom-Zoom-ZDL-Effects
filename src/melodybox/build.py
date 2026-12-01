@@ -3,7 +3,7 @@
   python -B src/melodybox/build.py --out P    # P = scratchpad until the first release
   python -B src/melodybox/build.py --selftest decode|pack --out P   # self-test (see below)
 
-Knob 1 = mode: MENU (0), TRK1 (1, default) or TRK2 (2). A track: knobs
+Knob 1 = mode: MENU (0), TRK1 (1, default), TRK2 (2) or INFO (3). A track: knobs
 1-3 show items off .. off + 2 of "" (empty), steps 1..n, "END" (step name =
 2 digits + value: "01___" rest, "01Hld" hold, "01_C2", "01C#2"); knob 2 =
 the value of its step (0 rest, 1 hold, 2..38 = C2..C5), knob 3 = scroll
@@ -163,7 +163,7 @@ def build(out_zdl: Path, selftest: str = "", probe: bool = False, fullwhy: bool 
                 "getstr": getstr}
 
     params = [
-        knob("", 2, "GetString_Mb1", 1),               # mode: MENU (0) / TRK1 (1) / TRK2 (2)
+        knob("", 3, "GetString_Mb1", 1),               # mode: MENU (0) / TRK1 (1) / TRK2 (2) / INFO (3)
         knob("01___", MAX_VAL, "GetString_Mb2"),       # step value / MENU option
         knob("02___", MAX_K3, "GetString_Mb3"),        # scroll / MENU answer
     ]
@@ -205,6 +205,7 @@ def build(out_zdl: Path, selftest: str = "", probe: bool = False, fullwhy: bool 
         # no firmware knobs on the picture: own blank 1x1 knob graphic (11 frames)
         knob_positions=[(i + 2, x, y) for i, (x, y) in enumerate(KNOB_SLOTS)],
         knob_bitmap=(1, 1, 11, bytes(11)),
+        overlap_zero_tail=True,
         dsp_cost=3.0,                                  # estimate: two own voices (8 samples each, saw + low-pass); not measured
         **link_common(),
     ))

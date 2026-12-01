@@ -10,19 +10,24 @@ SndBank sound is kept for when SndBank is back). The guitar signal passes
 through.
 
 - **Knob 1** picks the mode: MENU (settings, the first value), TRK1 or
-  TRK2 (edit that track's steps).
+  TRK2 (edit that track's steps), then INFO.
 - **TRK1 / TRK2: up to 128 steps** per track, shown three at a time on knobs 1-3. A knob's
   name is its step number (two digits; after 99 it counts 00, 01, ...
   again) plus the step's value: `01___` rest, `01Hld` hold (the note
   before goes on), `01_C2` a note, `01C#2` a sharp note. Notes go from C2
   to C5. The list starts with an empty item and ends with `END`.
-- **Play position:** while the footswitch is on, knob 3's value (SCRLL)
-  blinks with where playback is: `St:01` (steps 1-4), `SCRLL` (5-16),
-  `St:17` (17-20), `SCRLL`, `St:33`, ..., `S:113`. Turn knob 3 to that
-  step to see it.
+- **INFO:** choose the last value on knob 1. While playing, its first name
+  shows the playing step (`S:001`, `S:002`, `S:003`,
+  ...); when stopped it reads `INFO`. The second name alternates between
+  `Free:` and `Used:` while the third shows the corresponding bit count,
+  about every 1.5 seconds, like SongBox. `Used` includes the key and sound settings;
+  `Free` is zero if the melody needs more space than is available.
+  While playing, the values under knobs 2 and 3 show the note sounding on
+  TRK1 and TRK2: a note symbol for its length (16th, 8th, quarter, half; a
+  dot after the name = dotted) and its name (`C#3`); a rest stays blank.
 - **Knob 3 ("SCRLL")** moves the view: turned right, the knobs show steps
-  01-02-03, then 02-03-04, and so on. Both tracks keep the same view, so
-  switching tracks shows the same steps.
+  01-02-03, then 02-03-04, and so on, ending with `END`. Both tracks keep
+  the same view, so switching tracks shows the same steps.
 - **Knob 2** sets the value of the step it shows (rest, hold, C2 … C5).
   After a scroll it jumps to the new step's value. On steps 01, 05, 09, 13, ...
   its value text shows a small mark instead of the step number.
@@ -72,13 +77,13 @@ turn, like SongBox); store the patch as usual to keep it.
   data in Floppies). TEMPO, LENGTH and GRID are saved with the melody (a
   TEMPO other than Pedal takes a little room). SndBank also keeps SOUND1 and
   SOUND2 (sound and volume); without SndBank they are not saved.
-- **Too big:** an edit that makes the melody too big for that space is
-  refused: the step (or TEMPO / LENGTH) goes back and the knob names read
-  `Can't save: FULL!` for a moment. Add a Floppy after MelodyBox for more space.
+- **Too big:** edits are kept in RAM even when the melody no longer fits.
+  The knob names blink `Can't save: FULL!` while it is unsaved; you can keep
+  editing, or add a Floppy after MelodyBox to make room. It is not stored in
+  the patch until the melody fits and saves successfully.
 - **Adding or removing** SndBank or a Floppy: the melody you have stays and
-  is saved into the new set. If it doesn't fit any more, `Can't save: FULL!` shows and
-  nothing is saved, but your edits are kept: make the melody smaller step
-  by step until it fits, then it is saved again.
+  is saved into the new set if it fits. If not, it stays editable in RAM and
+  the warning blinks until it fits again.
 - **Not with SongBox in the same patch for now:** SongBox would take every
   Floppy as its own.
 - LENGTH keeps only the steps up to it: steps after a shorter LENGTH are
