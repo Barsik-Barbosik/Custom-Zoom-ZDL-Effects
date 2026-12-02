@@ -109,14 +109,15 @@ The ZDL headers show `1.10` (AutoKnob) and `1.00` (AutoKnob 2).
 - With the same Rate the two LFOs run locked together; Phase sets the
   offset between them.
 - Both LFOs start Off (Slot Off), Show Off.
-- A separate effect (SFX 524): it can sit next to AutoKnob in the same
+- A separate effect (SFX 519): it can sit next to AutoKnob in the same
   patch. Floppy, AutoKnob and another AutoKnob 2 are never a target.
 
 ### AutoKnob 1.10.0
 
-- **Renamed to AutoKnb1** (file `AutoKnb1.ZDL`), next to AutoKnb2. Same
-  effect id (SFX 523), so saved patches keep it: delete the old
-  `AutoKnob.ZDL` from the pedal when you install the new file.
+- **Renamed to AutoKnb1** (file `AutoKnb1.ZDL`), next to AutoKnb2. **New
+  effect id (SFX 518, was 523)**: patches saved with the old AutoKnob lose
+  it, add AutoKnb1 to them again. Delete the old `AutoKnob.ZDL` from the
+  pedal when you install the new file.
 - Slot goes up to the pedal's last chain position and Knob up to the
   target's last knob; past the end Slot shows "---".
 - New default: Slot 0 (the first effect). Show stays Off by default.

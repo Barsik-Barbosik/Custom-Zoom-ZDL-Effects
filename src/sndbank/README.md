@@ -1,5 +1,7 @@
 # SndBank — sound source for MelodyBox and SongBox (in development)
 
+<img src="../../docs/images/sndbank.png" width="538" height="358" alt="SndBank screen image">
+
 SndBank (`SndBank`, SFX 531) plays the notes MelodyBox and SongBox send to
 it. Put one SndBank anywhere in the same patch; it finds its notes by
 itself. On its own it is silent and passes the audio through.

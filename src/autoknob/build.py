@@ -1,4 +1,4 @@
-"""Build AUTOKNB1.ZDL: an LFO that moves a knob of another effect (SFX + 523).
+"""Build AUTOKNB1.ZDL: an LFO that moves a knob of another effect (SFX + 518).
 
   python -B build.py                      # release build -> ../../dist/AutoKnb1.ZDL
   python -B build.py --out P              # AutoKnb1.ZDL to P
@@ -19,7 +19,7 @@ sys.path.insert(0, str(PROJECT / "build"))            # linker, screen_image, zd
 from screen_image import Canvas  # noqa: E402
 from zdl_build import compile_c, encode_rle, link_common  # noqa: E402
 
-FXID = 523
+FXID = 518
 RATE_MIN_HZ = 0.05
 RATE_MAX_HZ = 10.0
 RATE_STEPS = 101                                        # Rate knob 0..100

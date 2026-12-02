@@ -84,8 +84,8 @@
 #define AK_U32(a) (*(const volatile uint32_t *)(uintptr_t)(a))
 
 #define AK_STORE     ((7u << 24) | 530u)  /* storage group SFX 530-539 (Floppy, SndBank, ..): knobs = stored data, never moved */
-#define AK_AK1       ((7u << 24) | 523u)  /* AutoKnob 1.x */
-#define AK_AK2       ((7u << 24) | 524u)  /* AutoKnob 2 release build */
+#define AK_AK1       ((7u << 24) | 518u)  /* AutoKnob 1.x */
+#define AK_AK2       ((7u << 24) | 519u)  /* AutoKnob 2 release build */
 #ifdef AK_PROBE
 #define AK_ID        ((7u << 24) | 1011u) /* own record word +4 (probe id SFX 0x3F3) */
 #else

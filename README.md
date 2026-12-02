@@ -4,11 +4,13 @@ Custom effects (ZDL) for Zoom pedals of the MultiStomp / G1on / B1on family.
 
 | Effect | Screen | Category | What it is | Demo | Download |
 |---|---|---|---|---|---|
-| [DrumBox](src/drumbox/README.md) | <a href="src/drumbox/README.md"><img src="src/drumbox/screen.png" width="192" height="128" alt="DrumBox on the pedal's screen"></a> | SFX | Drum machine: 150 beats, 150 fills, 22 kits, songs of two sections | [Video](https://www.youtube.com/watch?v=9CBZu1qY9KA "DrumBox: a custom drum machine effect for Zoom pedals that load ZDL effects") | [Releases](../../releases) |
-| [SongBox](src/songbox/README.md) | <a href="src/songbox/README.md"><img src="src/songbox/screen.png" width="192" height="128" alt="SongBox on the pedal's screen"></a> | SFX | Chord song sequencer: songs of up to 128 bars written on the pedal, two organs, electric piano, marimba, kalimba, synth and pluck chords with five basses, each part with its own level, drives DrumBox. Needs Floppy | — | [Releases](../../releases) |
-| [Floppy](src/floppy/README.md) | <a href="src/floppy/README.md"><img src="src/floppy/screen.png" width="192" height="128" alt="Floppy on the pedal's screen"></a> | SFX | Silent storage effect: saves SongBox's song in the patch | — | [Releases](../../releases) |
 | [AutoKnob](src/autoknob/README.md) | <a href="src/autoknob/README.md"><img src="src/autoknob/screen.png" width="192" height="128" alt="AutoKnob on the pedal's screen"></a> | SFX | LFO that moves a knob of another effect in the patch, stock effects too: six waves, Rate, Low / High range, optional knob page that follows | — | [Releases](../../releases) |
 | [AutoKnob 2](src/autoknob2/README.md) | <a href="src/autoknob2/README.md"><img src="src/autoknob2/screen.png" width="192" height="128" alt="AutoKnob 2 on the pedal's screen"></a> | SFX | Two LFOs, each moving a knob of another effect: AutoKnob's waves, Rate and range per LFO, plus Phase; with equal Rates they run locked together | — | [Releases](../../releases) |
+| [DrumBox](src/drumbox/README.md) | <a href="src/drumbox/README.md"><img src="src/drumbox/screen.png" width="192" height="128" alt="DrumBox on the pedal's screen"></a> | SFX | Drum machine: 150 beats, 150 fills, 22 kits, songs of two sections | [Video](https://www.youtube.com/watch?v=9CBZu1qY9KA "DrumBox: a custom drum machine effect for Zoom pedals that load ZDL effects") | [Releases](../../releases) |
+| [SongBox](src/songbox/README.md) | <a href="src/songbox/README.md"><img src="src/songbox/screen.png" width="192" height="128" alt="SongBox on the pedal's screen"></a> | SFX | Chord song sequencer: songs of up to 128 bars written on the pedal, two organs, electric piano, marimba, kalimba, synth and pluck chords with five basses, each part with its own level, drives DrumBox. Needs Floppy | — | [Releases](../../releases) |
+| [MelodyBox](src/melodybox/README.md) | <a href="src/melodybox/README.md"><img src="src/melodybox/screen.png" width="192" height="128" alt="MelodyBox on the pedal's screen"></a> | SFX | Note sequencer: two tracks of up to 128 steps written on the pedal, played through SndBank (or a simple built-in voice without it); follows SongBox's clock. In development | — | Not released yet |
+| [Floppy](src/floppy/README.md) | <a href="src/floppy/README.md"><img src="src/floppy/screen.png" width="192" height="128" alt="Floppy on the pedal's screen"></a> | SFX | Silent storage effect: saves SongBox's song in the patch | — | [Releases](../../releases) |
+| [SndBank](src/sndbank/README.md) | <a href="src/sndbank/README.md"><img src="src/sndbank/screen.png" width="192" height="128" alt="SndBank on the pedal's screen"></a> | SFX | Sound source for MelodyBox and SongBox: 9 sounds, 8 shared voices, notes arrive over the MIDI bus; silent on its own. In development | — | Not released yet |
 
 More effects will follow.
 
@@ -79,6 +81,8 @@ Each effect has its own `build.py`; see its README for the commands.
 | `src/floppy/` | Floppy: the storage effect that saves zmenu effects' data in the patch |
 | `src/autoknob/` | AutoKnob: DSP and knob driver (`autoknob.c`), build script |
 | `src/autoknob2/` | AutoKnob 2: two LFOs, knob menu and knob driver (`autoknob.c`), build script |
+| `src/melodybox/` | MelodyBox: DSP and note sequencer (`melodybox.c`), melody packer (`packer/`), build script |
+| `src/sndbank/` | SndBank: the sound source for MelodyBox and SongBox (`sndbank.c`), build script |
 | `src/common/zmenu/` | zmenu: C library for knob menus and data saved through Floppy (`zmenu.h`), layout generator (`zmenu_gen.py`) |
 | `src/common/midibus/` | midibus: C library for MIDI messages between ZDL effects in one chain (`midibus.h`), port layout, rules and cost in its [README](src/common/midibus/README.md); tested on the B1Xon only |
 | `src/common/fxinfo/` | fxinfo: an info block an effect publishes for the other effects in the chain (SndBank's sound names for MelodyBox; `fxinfo.h`), layout and rules in its [README](src/common/fxinfo/README.md); tested on the B1Xon only |

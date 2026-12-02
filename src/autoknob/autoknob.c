@@ -61,9 +61,9 @@
 #define ZDL_PTR(type, word) ((type)(uintptr_t)(word))
 #define AK_U32(a) (*(const volatile uint32_t *)(uintptr_t)(a))
 
-#define AK_ID        ((7u << 24) | 523u)  /* own record word +4 */
+#define AK_ID        ((7u << 24) | 518u)  /* own record word +4 */
 #define AK_STORE     ((7u << 24) | 530u)  /* storage group SFX 530-539 (Floppy, SndBank, ..): knobs = stored data, never moved */
-#define AK_AK2       ((7u << 24) | 524u)  /* AutoKnob 2 */
+#define AK_AK2       ((7u << 24) | 519u)  /* AutoKnob 2 */
 #define AK_NOGO(id)  ((id) == 0u || (id) == AK_ID || (id) == AK_AK2 || \
                       (uint32_t)((id) - AK_STORE) < 10u)
 #define AK_CTX0      0x11F03000u      /* per-slot ctx, 212 B (53 words) each (all OSes) */

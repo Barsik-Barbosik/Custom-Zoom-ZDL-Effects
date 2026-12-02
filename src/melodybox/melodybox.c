@@ -189,7 +189,7 @@
 #define MB_OMAX(o) ((o) == MB_O_TEMPO ? MP_TEMPO_MAX : (o) == MB_O_LEN ? 3u : (o) >= MB_O_GRID ? 1u /* GRID, CLEAR */ \
                     : MB_MAXSND * MB_LEVELS - 1u)
 #define MB_MAXSND 25u                   /* sounds used of a sound list (a stored sound value has 9 bits) */
-#define MB_FXID   519u                  /* own effect id (mirrors FXID in build.py) */
+#define MB_FXID   522u                 /* own effect id (mirrors FXID in build.py) */
 #define MB_ID     ((7u << 24) | MB_FXID)    /* own slot record word */
 #define MB_DB_ID  ((7u << 24) | 520u)   /* DrumBox (SFX 520): follows the playback */
 #define MB_SB_ID  ((7u << 24) | 521u)   /* SongBox (SFX 521): drives DrumBox itself */

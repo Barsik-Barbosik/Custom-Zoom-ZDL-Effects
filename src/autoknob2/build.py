@@ -1,4 +1,4 @@
-"""Build AutoKnob 2 (SFX + 524): two LFOs, each moving a knob of another effect.
+"""Build AutoKnob 2 (SFX + 519): two LFOs, each moving a knob of another effect.
 
   python -B build.py                      # release build -> ../../dist/AutoKnb2.ZDL
   python -B build.py --out P              # AutoKnb2.ZDL to P
@@ -21,7 +21,7 @@ sys.path.insert(0, str(PROJECT / "build"))            # linker, screen_image, zd
 from screen_image import Canvas  # noqa: E402
 from zdl_build import compile_c, encode_rle, link_common  # noqa: E402
 
-FXID = 524
+FXID = 519
 PROBE_FXID = 1011                                       # 0x3F3, probe id
 RATE_MIN_HZ = 0.05
 RATE_MAX_HZ = 10.0

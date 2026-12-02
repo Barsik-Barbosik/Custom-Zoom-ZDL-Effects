@@ -62,7 +62,7 @@ changes which effect it points at.
 `../../dist/`) needs 3 free flash blocks. Up to 1.0.0 the file was
 `AutoKnob.ZDL`: delete it from the pedal when you install `AutoKnb1.ZDL`
 (same effect id, so patches keep it). It is in the **SFX** category
-(gid 7, fxid 523) and declares a DSP cost of 6 (measured: about 2.5 % of
+(gid 7, fxid 518) and declares a DSP cost of 6 (measured: about 2.5 % of
 the DSP on average). Install it as described in
 the [main README](../../README.md#install) and add it to the patch next to
 the effect whose knob it should move.

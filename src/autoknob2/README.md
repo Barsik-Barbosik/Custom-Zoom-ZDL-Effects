@@ -88,9 +88,9 @@ Version 1.0.0.
 
 `AutoKnb2.ZDL` (15,726 B, from the [Releases](../../../../releases) page or
 `../../dist/`) needs 4 free flash blocks. It is in the **SFX**
-category (gid 7, fxid 524) and declares a DSP cost of 10 (measured: about
+category (gid 7, fxid 519) and declares a DSP cost of 10 (measured: about
 2.5 to 4.5 % of the DSP on average). It is a separate effect from AutoKnob
-(SFX 523); both can be installed at once. Install it as described in the
+(SFX 518); both can be installed at once. Install it as described in the
 [main README](../../README.md#install) and add it to the patch next to the
 effects whose knobs it should move.
 
