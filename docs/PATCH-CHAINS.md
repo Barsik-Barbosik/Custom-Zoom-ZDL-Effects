@@ -71,6 +71,8 @@ The chains read from left to right, as on the pedal's screen.
 - The song is saved in SongBox's knobs and in SndBank (it is right after
   SongBox).
 - Footswitch SongBox on: the song plays from bar 1 in a loop.
+- How the SongBox editor is laid out (MENU, the bars, END, INFO, and the part
+  the pedal screen shows): [picture](images/songbox-editor.png).
 
 ### 3. A longer song
 
@@ -99,6 +101,8 @@ The chains read from left to right, as on the pedal's screen.
 - After a patch change MelodyBox waits until DrumBox has loaded its kit,
   then both start together.
 - Footswitch MelodyBox on: melody and drums start together.
+- How the MelodyBox editor is laid out (MENU, TRK1, TRK2, INFO, and the part
+  the pedal screen shows): [picture](images/melodybox-editor.png).
 
 ### 5. A long melody, no drums
 

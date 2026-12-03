@@ -306,7 +306,7 @@ static inline const AkFw *ak_fw(void)
 #pragma FUNC_ALWAYS_INLINE(ak_ddr)
 static inline int ak_ddr(uint32_t a)
 {
-    return a >= 0xC0000000u && a < 0xC8000000u && (a & 3u) == 0u;
+    return (a & 0xF8000003u) == 0xC0000000u;       /* 0xC0000000..0xC7FFFFFF, word aligned */
 }
 
 /* Knob table of slot s, or 0. */
@@ -380,7 +380,7 @@ static inline uint32_t ak_kmax(const AkFw *f, uint32_t ts, uint32_t own)
     uint32_t t, c;
     if (ts >= f->slots || ts == own || AK_NOGO(AK_U32(f->rec + 44u * ts + 4u))) return 8u;
     t = ak_table(f, ts);
-    if (!t) return 8u;
+    if (!t || !ak_entry(t, 2u)) return 8u;         /* no knobs: as no target */
 #pragma UNROLL(1)
     for (c = 2u; c <= 10u; c++)
         if (AK_U32(t + AK_ENTRY * c + AK_E_FLAGS) & 4u) return c - 2u;
@@ -730,7 +730,7 @@ int GetString_AkSlot(unsigned int v, char *s)
     if (!f || v >= f->slots) return ak_dash(s);
     id = AK_U32(f->rec + 44u * v + 4u);
     t = ak_table(f, v);
-    if (AK_NOGO(id) || !t) return ak_dash(s);
+    if (AK_NOGO(id) || !t || !ak_entry(t, 2u)) return ak_dash(s);   /* no knobs: "---" */
     return ak_name(t + AK_ENTRY, s);           /* entry 1 = the effect's name */
 }
 

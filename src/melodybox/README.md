@@ -11,6 +11,10 @@ SOUND1 / SOUND2 then show `Sw` and set only its volume (the chosen
 SndBank sound is kept for when SndBank is back). The guitar signal passes
 through.
 
+The pedal's three knobs show only a small part of the whole editor:
+
+<img src="../../docs/images/melodybox-editor.png" width="800" alt="MelodyBox editor: MENU, TRK1, TRK2 and INFO rows, and what the pedal screen shows of each">
+
 - **Knob 1** picks the mode: MENU (settings, the first value), TRK1 or
   TRK2 (edit that track's steps), then INFO.
 - **TRK1 / TRK2: up to 128 steps** per track, shown three at a time on knobs 1-3. A knob's

@@ -16,8 +16,8 @@ Files in `dist/` and on the Releases page:
 | `MeloBox.ZDL` | 32,659 B | 8 | - | `92056f2ce46fd4b536cac7d83ea8e12088519adfb06af63f39db1082821e4c0d` |
 | `SndBank.ZDL` | 12,827 B | 4 | - | `2237c2e68aa39076310c647bbba7af3398106023750cd80384c12a8033b3eda5` |
 | `Floppy.ZDL` | 4,075 B | 1 | 1 | `e4d1dddc5185c893a030533d098df1edbd4baf56c2b3aa019ebbf5f6391c591b` |
-| `AutoKnb1.ZDL` | 12,242 B | 3 | 6 | `da2ee17455b157ea7a3c984bc9ea5f509c165e8b471668bb45ec04935a372be2` |
-| `AutoKnb2.ZDL` | 15,662 B | 4 | 10 | `619afe8c521816d7b5c1a029a07084052379f886158254936a0d3dd845d72b52` |
+| `AutoKnb1.ZDL` | 12,210 B | 3 | 6 | `39978e233a7317bda9528ca44841c27afe431c5d27382a237b6a889c4fcdfc63` |
+| `AutoKnb2.ZDL` | 15,750 B | 4 | 10 | `1d40c70a958015bddd554d041b662aa083bd5e330652a4e7476f82ece20b2a61` |
 
 ### AutoKnob 1.11.0 and AutoKnob 2 1.11.0
 
@@ -27,6 +27,8 @@ Files in `dist/` and on the Releases page:
   it.** Swapping AutoKnob for another effect in the same slot (e.g.
   MeloBox) left AutoKnob's values in the new effect. Both AutoKnobs now
   write nothing once their own place in the patch holds another effect.
+- **An effect without any knob** (some stock effects) shows "---" in Slot
+  and no longer breaks the Knob picture (a rectangle).
 - AutoKnob 2: the saved-values knobs 7 to 9 are named "Data" (as in
   SongBox, MelodyBox and SndBank).
 - ZDL headers show `1.11`; the effect ids are 518 and 519 as in 1.10.0 /

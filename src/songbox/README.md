@@ -9,6 +9,10 @@ triangle bass). You write the song on the pedal, bar by bar, and it can drive
 DrumBox in the same patch, so the drums follow the song, and lead
 MelodyBox, so a melody plays along in time.
 
+The pedal's three knobs show only one bar of the whole song:
+
+<img src="../../docs/images/songbox-editor.png" width="600" alt="SongBox editor: MENU, the bars, END and INFO, and what the pedal screen shows of each">
+
 - **Songs of up to 128 bars,** each with a chord and one of 3 rhythms.
 - **Chords:** the 24 major and minor chords (sharp names), Drums (only the
   drums play the bar's rhythm), Rest (silent bar) and END (marks the
