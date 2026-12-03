@@ -19,8 +19,8 @@ MelodyBox, so a melody plays along in time.
   picked again every time the song comes to it). Bass and chords swing with the pattern's
   DrumBox beat.
 - **Saved in the patch:** the song starts in SongBox's own knobs 4-9
-  (16 bits free, 24 or 32 while the song uses only two rhythms or only
-  Rhy1: a short song such as 8 bars, one chord each, needs no storage)
+  (32 bits while only Rhy1 is used, 16 once a bar uses Rhy2 or Rhy3: a
+  short song such as 8 bars, one chord each, needs no storage)
   and goes on in the storage effects after SongBox: its
   [SndBank](../sndbank/README.md) and any [Floppy](../floppy/README.md)
   up to the next effect that stores data (e.g. MelodyBox), 102 bits each
@@ -54,7 +54,7 @@ MelodyBox, so a melody plays along in time.
 - **Footswitch on:** the song plays from bar 1, in a loop. **Off:** it stops.
 - The guitar passes through at full level, mixed with the sounds.
 
-Version 1.14.1. Status: works on the G1Xon 1.21 and B1Xon 1.30 (G1on family). Untested on the MS pedals
+Version 1.17.0. Status: works on the G1Xon 1.21 and B1Xon 1.30 (G1on family). Untested on the MS pedals
 (MS-70CDR 2.10, MS-50G 3.10, MS-60B 2.10; their addresses are read from
 the firmware, not tried): saving and DrumBox control assume the same patch
 layout as on the G1on. The MS-60B has 4 slots per patch.
@@ -113,13 +113,14 @@ own knobs 4-9 (Data) and saved with the patch.
 
 ### INFO (the position after the last bar)
 
-Read only. The first two knob names take turns, about 1.5 s each: the
-space left in the storage in bits ("Free:" "51") and the song's size
-("Used:" "55"); both show "Pack" while saving. The third shows the playing
-bar ("B:12"). SongBox's own knobs hold 16 to 32 bits (4 of them the
+Read only. The knob names show the playing bar ("B:12"), the playing chord
+after 2 spaces ("  A#m") and, after an arrow, the next one ("→ G"). The first value is "INFO";
+the other two take turns, about 1.5 s each: the space left in the storage in
+bits ("Free:" "51") and the song's size ("Used:" "55"); both show "Pack"
+while saving. SongBox's own knobs hold 16 or 32 bits of it (4 of them the
 song's key), each storage effect 102, so Used tells how many the song
-needs. The values show the playing chord and,
-after an arrow, the next one ("INFO" "Am" "→ G").
+needs. While the song doesn't fit (it is not saved), Free shows
+the shortfall with a minus ("-12") and Used the bits the song needs.
 
 ### Messages
 
@@ -308,13 +309,13 @@ and chords swing with it.
 
 - **Storage:** the song is packed into a bit stream (key + 3-bit tokens:
   OCTAVE and CH/BAR, 3 bits (6 for -1 or +1 with 4 chords per bar), then chord
-  degrees, rhythm changes, repeats, section copies). Its start goes into
-  the free bits of SongBox's knobs 4-9: knob 8 above the Bass value (16
-  bits), and knob 5 / 6 while no bar uses rhythm 2 / 3 (their pattern is
-  then kept in memory only; a new bar with that rhythm takes the knob
-  back). The rest goes to the storage effects' knob fields through
-  [zmenu](../common/zmenu/README.md) stream mode. A patch saved by an
-  older SongBox keeps its song in the storage alone until the next edit. SongBox finds the storage and the other storage users by
+  degrees, rhythm changes, repeats, section copies). SongBox's knobs 4-9
+  hold Rhy1, Rhy2, Rhy3, Tempo (8 bits each), Bass and Keys (9 bits each)
+  and the song's start: 16 bits in knobs 8 and 9, and 16 more in knobs 5
+  and 6 while no bar uses Rhy2 or Rhy3 (their patterns are then kept in
+  memory only). The rest
+  goes to the storage effects' knob fields through
+  [zmenu](../common/zmenu/README.md) stream mode. SongBox finds the storage and the other storage users by
   their [info blocks](../common/fxinfo/README.md) (data / user items) and
   publishes its own (user). The packer runs a few steps per audio call and
   checks that the stream decodes back to the song before writing it.

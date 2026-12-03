@@ -55,7 +55,7 @@ if "--rhythms" in sys.argv:                              # test builds: only the
 import proto  # noqa: E402  (patterns + note increments)
 import sets  # noqa: E402  (instrument sets, instruments/)
 
-NSND = 10                       # Bass / Keys: sounds of the sound list (songbox.c SS_NSND; max 199: the knob range law ends at 211)
+NSND = 25                       # Bass / Keys: sounds of the sound list (songbox.c SS_NSND; values 0..499 = 9 bits)
 LEVELS = 20                     # value = sound * LEVELS + level (00..95 shown, 50 = x1)
 # defaults in SndBank's sound order (0 PB, 1 Tr, 2 OJ, 3 OR, 4 EP, 5 Mr, 6 Kl, 7 Sy, 8 Pk): PB:70, OJ:70
 BASS_DEFAULT = 0 * LEVELS + 14
@@ -63,13 +63,14 @@ KEYS_DEFAULT = 2 * LEVELS + 14
 
 KNOBS = [  # name, max, default (knobs 4-9: the settings, stored in Data knobs; max = the MENU value's)
     ("Bar", 129, 1),  # 129: STATUS after 128 bars
-    ("Chord", 26, 0), ("Rhthm", 211, 0),                # Chord: END, 24 chords, Drums, Rest; Rhthm: run-time max
-                                                        # (2 on bars, a setting's on MENU; 211 = Tempo's law)
+    ("Chord", 26, 0), ("Rhthm", NSND * LEVELS - 1, 0),  # Chord: END, 24 chords, Drums, Rest; Rhthm: run-time max
+                                                        # (2 on bars, a setting's on MENU); a store knob, so
+                                                        # no range law limits it
     ("Rhy1", len(PATTERNS), DEFAULTS["Rhy1"]), ("Rhy2", len(PATTERNS), DEFAULTS["Rhy2"]),
     ("Rhy3", len(PATTERNS), DEFAULTS["Rhy3"]),           # 0 Randm, 1.. patterns (patterns.json)
     ("Tempo", 211, 0),  # 0 Pedal (default), 1..211 = 40..250 BPM (max 211: APanDLY law, unclamped)
-    ("Bass", 211, BASS_DEFAULT),        # sound * LEVELS + level, at most NSND * LEVELS - 1 (199); 211:
-    ("Keys", 211, KEYS_DEFAULT),        # Tempo's range law; the run-time max follows the sound list
+    ("Bass", NSND * LEVELS - 1, BASS_DEFAULT),  # sound * LEVELS + level (MENU values; the run-time
+    ("Keys", NSND * LEVELS - 1, KEYS_DEFAULT),  # max follows the sound list)
 ]
 
 
@@ -306,8 +307,9 @@ def main() -> None:
     write_drums(HERE / "songbox_drums.h")                # DrumBox control
     obj = HERE / "songbox.obj"
     defines = ["SS_PROBE=1"] if "--probe" in sys.argv else []   # never for dist/: needs --out
-    # Rhy2 / Rhy3 defaults: a free rhythm's value (its knob holds song bits, songbox.c SS_OWN_F)
-    defines += [f"SS_RHY2_DEF={DEFAULTS['Rhy2']}u", f"SS_RHY3_DEF={DEFAULTS['Rhy3']}u"]
+    # settings defaults (a fresh state; Rhy2 / Rhy3 also the value of a rhythm no bar uses)
+    defines += [f"SS_RHY{i}_DEF={DEFAULTS[f'Rhy{i}']}u" for i in (1, 2, 3)]
+    defines += [f"SS_BASS_DEF={BASS_DEFAULT}u", f"SS_KEYS_DEF={KEYS_DEFAULT}u"]
     if "--x2" in sys.argv:
         defines.append("SS_X2=1")
     if "--x3" in sys.argv:
@@ -325,15 +327,18 @@ def main() -> None:
                                                PROJECT / "src" / "common" / "fxinfo"],
               defines=defines, space=SPACE)
     params = [dict(name=n, type="knob", max=mx, default=d, scale="enum", audio_min=0.0,
-                   audio_max=float(mx), audio_default=float(d), getstr=f"GetString_Ss{i + 1}")
+                   audio_max=float(mx), audio_default=float(d), getstr=f"GetString_Ss{i + 1}",
+                   store=i == 2)        # Rhthm: songbox.c reads its patch column (any max)
               for i, (n, mx, d) in enumerate(KNOBS[:3])]
-    # knobs 4-9: locked storage at the patch field widths (8, 8, 8, 8, 27, 8), the
-    # settings Rhy1..3, Tempo, Bass, Keys in their low 8 bits (defaults as before);
-    # names and texts "Data" (one shared getstr)
-    params += [{"name": "Data", "type": "knob", "max": (1 << w) - 1, "default": KNOBS[3 + k][2],
+    # knobs 4-9: locked storage at the patch field widths (8, 8, 8, 8, 27, 8): Rhy1,
+    # Rhy2 / song, Rhy3 / song, Tempo, Bass | Keys << 9 | flag | song, song (songbox.c
+    # SS_OWN_U; defaults: the settings' defaults, an empty song); names and texts
+    # "Data" (one shared getstr)
+    data_def = [DEFAULTS["Rhy1"], 0, 0, 0, BASS_DEFAULT | KEYS_DEFAULT << 9, 0]
+    params += [{"name": "Data", "type": "knob", "max": (1 << w) - 1, "default": d,
                 "store": True, "scale": "enum", "audio_min": 0.0, "audio_max": 100.0, "audio_default": 0.0,
                 "edit": "Ss_LockEdit", "getstr": "GetString_SsData"}
-               for k, w in enumerate(FLOPPY_MAXES[3:])]
+               for w, d in zip(FLOPPY_MAXES[3:], data_def)]
     link(LinkerConfig(
         effect_name="SongBox",
         audio_func_name="Fx_SFX_SongBox",
@@ -342,7 +347,7 @@ def main() -> None:
         params=params_from_manifest(params),
         obj_path=obj,
         output_path=out_zdl,
-        fxid_version=b"1.15",
+        fxid_version=b"1.17",
         flags_byte=1,
         screen_image=make_screen(),
         # ~16 % mean per call (probe), peaks ~45 %; chain budget 210 ~ the whole DSP; --cost N: heavy patch tests
@@ -360,8 +365,8 @@ def main() -> None:
         anon_abi_syms=True,             # ABI dynsyms without names (untested)
         overlap_zero_tail=True,         # Coe + blank knob bitmap in imageInfo's zero tail (untested)
         # (9 knob handlers = 16-byte stubs into the shared body of
-        # build/own_handlers.asm; Tempo's max 211 gives it the 200 law for
-        # every knob)
+        # build/own_handlers.asm; knobs 1-2 <= 150, Rhthm and 4-9 store
+        # knobs: the 150 law for every knob)
         **link_common(),
     ))
     print(f"\n[songbox] done -> {out_zdl}")

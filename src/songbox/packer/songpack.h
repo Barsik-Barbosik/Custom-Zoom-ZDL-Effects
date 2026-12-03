@@ -246,7 +246,7 @@ SP_INLINE(sp_relax)
 static inline void sp_relax(SpPack *P, uint32_t j, uint32_t c, uint32_t p, uint32_t op)
 {
     uint16_t *cost = P->cost[P->cur];
-    if (c <= P->budget && c < cost[j]) {
+    if (c < cost[j]) {                  /* (over the budget too: the shortfall is measured) */
         cost[j] = (uint16_t)c;
         P->frm[P->cur][j] = (uint8_t)p;
         P->op[P->cur][j] = (uint16_t)op;
@@ -320,10 +320,10 @@ static inline void sp_emit(SpPack *P)
     const uint8_t *frm;
     const uint16_t *op;
     uint32_t sp = 0u, j, p, o, t, N, c, s, i, a;
-    P->fits = P->bcost != SP_INF;
+    P->fits = P->bcost <= P->budget;
     P->ntok = 0u;
     for (i = 0u; i < SP_NWORDS; ++i) P->words[i] = 0u;
-    if (!P->fits) { P->bits = SP_INF; return; }
+    if (!P->fits) { P->bits = SP_KEY_BITS + P->bcost; return; }   /* the bits it would need */
     sp_putw(P, P->pre < SP_SET_ESC ? P->pre | 3u << 24           /* settings first */
                                    : (SP_SET_ESC | (P->pre - SP_SET_ESC) << 3) | 6u << 24);
     frm = P->frm[P->best];

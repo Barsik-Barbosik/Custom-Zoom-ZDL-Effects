@@ -208,7 +208,8 @@
 #define MB_SB_SYNC  0x100u              /* songbox.c SS_CK_*: a song can play, */
 #define MB_SB_PLAY  0x200u              /* it plays (not in the count-in), */
 #define MB_SB_SSH   10u                 /* the 16th of the drum bar (4 bits), */
-#define MB_SB_BSH   14u                 /* the drum bar from the song's bar 1 (7 bits) */
+#define MB_SB_BSH   14u                 /* the drum bar from the song's bar 1 (7 bits), */
+#define MB_SB_TSH   21u                 /* its Tempo (8 bits, 0 = Pedal) */
 #define MB_SB_HOLD  64u                 /* calls the last clock word stays (a Tempo turn writes the plain value) */
 #define MB_BASE   36u                   /* MIDI note of pitch 0 (C2: a bass octave) */
 #define MB_VEL    100u                  /* note on velocity */
@@ -1557,7 +1558,7 @@ void Fx_SFX_MeloBox(unsigned int *ctx)
              * SongBox's Tempo value, the same code), Pedal: the pedal tempo
              * (as SongBox's ss_pedal_bpm) */
             x = st->fw;
-            t = sbw ? (sbw & 0xFFu) : st->ov[MB_O_TEMPO];
+            t = sbw ? (sbw >> MB_SB_TSH & 0xFFu) : st->ov[MB_O_TEMPO];
             b = t ? 39 + (int)t :
                 x ? (int)ZM_U32(zm_fws[x - 1u].mstride ? zm_fws[x - 1u].cursor + 8u : MB_G1_BPM) : 120;
             st->ph += (float)(b >= 40 && b <= 250 ? b : 120)

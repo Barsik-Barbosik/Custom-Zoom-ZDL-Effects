@@ -11,7 +11,7 @@
   "fxid": 520,
   "fxid_comment": "0x0208. Unused by Zoom's stock effects (neighbours 512 and 528 are stock) and, in SFX, by the repeat98, themanro and matujuice packs (themanro's NAM slots 500-699 are Delay). Under 1023, the most an original-MS patch can hold. Patches store it: never change it after release.",
 
-  "fxid_version": "1.11",
+  "fxid_version": "1.17",
   "flags_byte": 1,
 
   "params": [

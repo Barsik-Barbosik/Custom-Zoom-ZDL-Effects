@@ -1,10 +1,10 @@
 # Changelog
 
-## Unreleased: SongBox 1.15.0, MelodyBox 1.0.0, SndBank 1.0.0, DrumBox 1.11.0, Floppy 1.1.0, AutoKnob 1.10.1, AutoKnob 2 1.1.0
+## Unreleased: SongBox 1.17.0, MelodyBox 1.0.0, SndBank 1.0.0, DrumBox 1.17.0, Floppy 1.1.0, AutoKnob 1.10.1, AutoKnob 2 1.1.0
 
 SongBox, MelodyBox, SndBank and DrumBox must be released together (older
 versions don't sync with MelodyBox or play through SndBank). ZDL headers:
-SongBox `1.15`, MelodyBox `1.00`, SndBank `1.00`, DrumBox `1.11`, Floppy
+SongBox `1.17`, MelodyBox `1.00`, SndBank `1.00`, DrumBox `1.17`, Floppy
 `1.10`, AutoKnob `1.10`, AutoKnob 2 `1.10`.
 
 ### SndBank (new)

@@ -290,7 +290,7 @@ class Packer:
     def relax(self, j: int, c: int, p: int, op: int) -> None:
         cost = self.cost[self.cur]
         self.ops += 1
-        if c <= self.budget and c < cost[j]:
+        if c < cost[j]:                     # (over the budget too: the shortfall is measured)
             cost[j] = c
             self.frm[self.cur][j] = p
             self.op[self.cur][j] = op
@@ -326,11 +326,11 @@ class Packer:
     # -------------------------------------------------------------- tokens
 
     def emit(self) -> None:
-        self.fits = self.bcost != INF
+        self.fits = self.bcost <= self.budget
         self.ntok = 0
         self.words = [0] * NWORDS           # 106 bits per part, LSB first, as zmenu stores them
         if not self.fits:
-            self.bits = INF
+            self.bits = KEY_BITS + self.bcost   # the bits it would need
             return
         if self.pre < SET_ESC:              # settings first
             self.put(self.pre)

@@ -233,3 +233,35 @@ rhythms). A precision bass (one instrument, 196 B of data) and two more
 instrument sets took alloc 244 B over the load limit; the two rows above
 (spare bits, one text copy) and the zero harmonics brought it back to
 29,860 B of alloc (32,571 B file) with all 149 rhythms.
+
+### Later full-rhythm size work
+
+These changes were measured individually on a later 149-rhythm build; the
+savings are not strictly additive because code is laid out in 32-byte
+fetch packets.
+
+| Retained change | Alloc saving |
+|---|---:|
+| Put the three single-call `sp_relax` sites out of line; keep the copy-loop call inline | 192 B |
+| Emit a bar's tokens as one word and use one `sp_putw` routine | 64 B |
+| Skip zero stores after the complete state clear | 192 B |
+| Share the four `mb_out_msg` call sites through one out-of-line wrapper | 352 B |
+| Store `SS_N0` as a nibble word | 64 B |
+| Loop over key tones and chord triggers | 160 B |
+| Use the caller-checked midibus port and fxinfo header | 192 B |
+| Share the `SECT` / `COPY` / `REP3` unpack copy loop | 96 B |
+| Unpack tokens into the existing token buffer before emitting | 64 B |
+| Share the `sp_key_begin` call site | 96 B |
+| Share the SongBox number writer | 288 B |
+| Store MENU value maxima in a byte table | 80 B |
+| Simplify the three-octave key mask calculation | 32 B |
+
+That measured build was 32,270 B on disk and 29,980 B allocated. Restoring
+the original MENU question labels while keeping all 149 rhythms measured
+32,558 B on disk and 30,264 B allocated, 160 B above the 30,104-B limit.
+
+Recent shared slot-assignment rewrites in `zm_s_poll` did not improve that
+result: one was 64 B larger, a bitmask variant was 32 B larger, and a
+streamlined scan measured the same allocation. They were reverted. Moving
+`ss_end` out of line shifted 32 B from `.audio` to `.text` but did not change
+the allocation, so it too was reverted.
