@@ -12,6 +12,9 @@ Custom effects (ZDL) for Zoom pedals of the MultiStomp / G1on / B1on family.
 | [Floppy](src/floppy/README.md) | <a href="src/floppy/README.md"><img src="src/floppy/screen.png" width="192" height="128" alt="Floppy on the pedal's screen"></a> | SFX | Silent storage effect: saves SongBox's song in the patch | — | [Releases](../../releases) |
 | [SndBank](src/sndbank/README.md) | <a href="src/sndbank/README.md"><img src="src/sndbank/screen.png" width="192" height="128" alt="SndBank on the pedal's screen"></a> | SFX | Sound source for MelodyBox and SongBox: 9 sounds, 8 shared voices, notes arrive over the MIDI bus; silent on its own. In development | — | Not released yet |
 
+How to combine SongBox, MelodyBox, DrumBox, SndBank and Floppy in one
+patch, with examples: [Using the effects together](docs/PATCH-CHAINS.md).
+
 More effects will follow.
 
 ## Pedals

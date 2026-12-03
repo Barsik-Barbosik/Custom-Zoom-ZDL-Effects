@@ -14,8 +14,10 @@ knob values.
 - **An empty Floppy reads as the defaults:** values are stored as the
   difference from their default.
 - **More copies, more bits:** in zmenu stream mode, up to 4 Floppies in one
-  patch (102 bits more per copy). The effect marks the extra copies itself;
-  their order in the chain doesn't matter.
+  patch (102 bits more per copy). The effect marks the extra copies itself.
+- **Place it after the effect that uses it:** SongBox and MelodyBox use
+  the Floppies after them in the chain, up to the next SongBox or
+  MelodyBox (see [Using the effects together](../../docs/PATCH-CHAINS.md)).
 - **Don't turn its knobs:** that changes the stored data. Copying or saving
   the patch is safe.
 - **Announces its knobs** in an [fxinfo](../common/fxinfo/README.md) info
@@ -31,7 +33,7 @@ comes back wrong there.
 `Floppy.ZDL` (3,499 B, from the [Releases](../../../../releases) page or
 `../../dist/`) needs 1 free flash block. It is in the **SFX**
 category (gid 7, fxid 530) and declares a DSP cost of 1. Install it as described in the
-[main README](../../README.md#install) and add it to the patch next to the
+[main README](../../README.md#install) and add it to the patch after the
 effect that uses it.
 
 ## Files

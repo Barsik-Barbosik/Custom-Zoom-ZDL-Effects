@@ -89,8 +89,9 @@ turn, like SongBox); store the patch as usual to keep it.
 - **Adding or removing** SndBank or a Floppy: the melody you have stays and
   is saved into the new set if it fits. If not, it stays editable in RAM and
   the warning blinks until it fits again.
-- **Not with SongBox in the same patch for now:** SongBox would take every
-  Floppy as its own.
+- **With SongBox in the same patch:** each saves into the storage effects
+  after it, up to the other one (see
+  [Using the effects together](../../docs/PATCH-CHAINS.md)).
 - LENGTH keeps only the steps up to it: steps after a shorter LENGTH are
   not saved.
 

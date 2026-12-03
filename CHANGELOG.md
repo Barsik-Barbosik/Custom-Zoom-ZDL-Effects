@@ -1,11 +1,36 @@
 # Changelog
 
-## Unreleased: SongBox 1.17.0, MelodyBox 1.0.0, SndBank 1.0.0, DrumBox 1.17.0, Floppy 1.1.0, AutoKnob 1.10.1, AutoKnob 2 1.1.0
+## Unreleased: SongBox 1.17.0, MelodyBox 1.0.0, SndBank 1.0.0, DrumBox 1.17.0, Floppy 1.1.0, AutoKnob 1.11.0, AutoKnob 2 1.11.0
 
 SongBox, MelodyBox, SndBank and DrumBox must be released together (older
 versions don't sync with MelodyBox or play through SndBank). ZDL headers:
 SongBox `1.17`, MelodyBox `1.00`, SndBank `1.00`, DrumBox `1.17`, Floppy
-`1.10`, AutoKnob `1.10`, AutoKnob 2 `1.10`.
+`1.10`, AutoKnob `1.11`, AutoKnob 2 `1.11`.
+
+Files in `dist/` and on the Releases page:
+
+| File | Size | Flash blocks | DSP cost | sha256 |
+|---|---|---|---|---|
+| `DrumBox.ZDL` | 32,319 B | 8 | - | `f5e3ba8ee72af744e022f3916ba3eed96b45ca6ed48b8ac52425a0ce8b6c920f` |
+| `SongBox.ZDL` | 32,310 B | 8 | - | `5e9665b8a0888356459efd384bb60569a1ac36b01e2d4f08dc267a969fcf7580` |
+| `MeloBox.ZDL` | 32,659 B | 8 | - | `92056f2ce46fd4b536cac7d83ea8e12088519adfb06af63f39db1082821e4c0d` |
+| `SndBank.ZDL` | 12,827 B | 4 | - | `2237c2e68aa39076310c647bbba7af3398106023750cd80384c12a8033b3eda5` |
+| `Floppy.ZDL` | 4,075 B | 1 | 1 | `e4d1dddc5185c893a030533d098df1edbd4baf56c2b3aa019ebbf5f6391c591b` |
+| `AutoKnb1.ZDL` | 12,242 B | 3 | 6 | `da2ee17455b157ea7a3c984bc9ea5f509c165e8b471668bb45ec04935a372be2` |
+| `AutoKnb2.ZDL` | 15,662 B | 4 | 10 | `619afe8c521816d7b5c1a029a07084052379f886158254936a0d3dd845d72b52` |
+
+### AutoKnob 1.11.0 and AutoKnob 2 1.11.0
+
+- **Floppy and SndBank are never a target** (Slot shows "---" for them),
+  with the rest of the storage group SFX 530-539.
+- **Fix: AutoKnob could write into the slot of the effect that replaced
+  it.** Swapping AutoKnob for another effect in the same slot (e.g.
+  MeloBox) left AutoKnob's values in the new effect. Both AutoKnobs now
+  write nothing once their own place in the patch holds another effect.
+- AutoKnob 2: the saved-values knobs 7 to 9 are named "Data" (as in
+  SongBox, MelodyBox and SndBank).
+- ZDL headers show `1.11`; the effect ids are 518 and 519 as in 1.10.0 /
+  1.0.0.
 
 ### SndBank (new)
 

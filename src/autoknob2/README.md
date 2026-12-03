@@ -69,7 +69,7 @@ The shapes (one cycle at the Rate's speed):
 
 ## Status
 
-Version 1.1.0.
+Version 1.11.0.
 
 - **Works on the B1Xon 1.30,** tested with stock delay, reverb, chorus and
   compressor knobs.
