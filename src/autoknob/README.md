@@ -47,7 +47,7 @@ The shapes (one cycle at the Rate's speed):
 - **Removing AutoKnob from the patch** leaves the knob at its last LFO value
   until the patch is loaded again.
 
-Version 1.10.0. Status: works on the B1Xon 1.30 with a stock auto-wah and a
+Version 1.10.1. Status: works on the B1Xon 1.30 with a stock auto-wah and a
 stock bass amp; the G1on, G1Xon 1.21 and B1on 1.30 run the same firmware
 and should work too (untested). The MS-70CDR 2.10, MS-50G 3.10 and MS-60B
 2.10 should work too (addresses from their firmware, untested): please

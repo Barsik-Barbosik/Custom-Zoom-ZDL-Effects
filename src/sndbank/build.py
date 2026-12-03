@@ -66,7 +66,7 @@ def build(out_zdl: Path, cpuprobe: bool = False, cpuparts: bool = False, chain: 
     if cpuparts:                                          # parts in its own row, knobs 1-8 (SB_PART)
         defines = ["CP_FIELD=8", "SB_PARTS=1"]
     if chain:                                             # chain meter stamp (chainmeter.h)
-        defines.append("CH_STAMP=1")
+        defines += ["CH_STAMP=1", "CH_REPORT=1"]       # stamp + report (the reporter lives here)
     compile_c(HERE / "sndbank.c", obj, include=[ZMENU, NOTEBUS, MIDIBUS, FXINFO, SONGBOX, CPUPROBE],
               defines=defines, space=SPACE)
     link(LinkerConfig(

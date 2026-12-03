@@ -188,8 +188,8 @@ def build(out_zdl: Path, selftest: str = "", probe: bool = False, fullwhy: bool 
         defines.append("CP_FIELD=3")
     if cpuparts:                                        # the call's 8 parts in Floppy knobs 1-8 (MB_PART)
         defines += ["CP_FIELD=3", "MB_PARTS=1"]
-    if chain:                                           # chain meter stamp + report (chainmeter.h)
-        defines += ["CH_STAMP=1", "CH_REPORT=1"]
+    if chain:                                           # chain meter stamp (chainmeter.h; SndBank reports)
+        defines.append("CH_STAMP=1")
     compile_c(HERE / "melodybox.c", obj, include=[ZMENU, NOTEBUS, MIDIBUS, FXINFO, PACKER, CPUPROBE], defines=defines, space=SPACE)
     link(LinkerConfig(
         effect_name="MeloBox",

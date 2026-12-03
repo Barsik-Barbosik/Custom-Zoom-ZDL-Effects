@@ -1,4 +1,4 @@
-# SndBank — sound source for MelodyBox and SongBox (in development)
+# SndBank — sound source for MelodyBox and SongBox
 
 <img src="../../docs/images/sndbank.png" width="538" height="358" alt="SndBank screen image">
 
@@ -34,7 +34,7 @@ else the oldest one. A sender gone from the chain ends its notes.
   channels.
 - **Footswitch off:** silent.
 
-Status: the voices, the sounds and their volumes work on the B1Xon 1.30
+Version 1.0.0. Status: the voices, the sounds and their volumes work on the B1Xon 1.30
 (G1on family), with the notes over the MIDI bus from MelodyBox and
 SongBox together (one SndBank, a 5-effect patch without crackle). Untested
 on the MS pedals. The sound engine is

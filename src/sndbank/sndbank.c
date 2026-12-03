@@ -178,6 +178,9 @@ typedef struct {
 #ifdef CP_FIELD
     CpMeter cp;
 #endif
+#ifdef CH_REPORT
+    ChMeter ch;                         /* chain meter report (chainmeter.h), probe builds only */
+#endif
 #ifdef SB_PARTS
     uint32_t cpq;                       /* load probe: TSCL at the last part's end */
     uint32_t pc[8];                     /* this call's part cycles (SB_PART) */
@@ -297,6 +300,9 @@ void Fx_SFX_SndBank(unsigned int *ctx)
         st->magic0 = SB_MAGIC;
         st->magic1 = SB_MAGIC;
     }
+#ifdef CH_REPORT
+    ch_report((ChMeter *)&st->ch, ctx); /* the last whole chain into the chain meter */
+#endif
     sb_g = (uint32_t)(uintptr_t)st;
 #ifdef SB_PARTS
     st->cpq = cpt0;

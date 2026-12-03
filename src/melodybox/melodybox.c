@@ -7,13 +7,12 @@
  * TRK1 / TRK2: knobs 1-3 show three neighbouring items of the track's
  * list: "" (empty), the steps 1..n (n = the LENGTH setting: 16, 32, 64 or
  * 128, both tracks), then "END"; both tracks share the scroll offset. A step's
- * name is its number (2 digits; after 99 again 00, 01, ..; knob 2's text
- * shows glyph 0x1D + "_" instead on steps 1, 5, 9, ..) plus its value:
+ * name is its number (2 digits; after 99 again 00, 01, ..) plus its value:
  * "01___" rest, "01Hld" hold (the note before goes on), "01_C2" a natural
  * note, "01C#2" a sharp one (octaves 2..5: C2..C5). Knob 3 scrolls: its
  * value is the scroll offset, so turning it right moves the three knobs one
- * item on. Knob 2 edits the value of the step it shows (0 rest, 1 hold,
- * 2..38 = C2..C5); on a scroll it jumps to the new step's value. Knob
+ * item on. Knob 2 edits the value of the step it shows (0 rest, 1..37 =
+ * C2..C5, 38 hold; the grid itself keeps 1 hold, 2.. notes); on a scroll it jumps to the new step's value. Knob
  * texts: knob 1 "TRK1" / "TRK2", knob 2 its own name, knob 3 "SCRLL".
  * INFO is the last value of knob 1; it shows the play position and
  * alternates Free and Used bit counts as SongBox does.
@@ -157,7 +156,7 @@
 #ifdef MB_FULLWHY
 #define MB_MAGIC  0x4D42585Au           /* "MBXZ": the FULL-reason test build's layout */
 #else
-#define MB_MAGIC  0x4D425851u           /* "MBXQ"; new value on any state layout change */
+#define MB_MAGIC  0x4D425852u           /* "MBXR"; new value on any state layout change */
 #endif
 #endif
 #define MB_NKNOB  3u                    /* knobs showing items */
@@ -174,6 +173,10 @@
 #define MB_MAXVAL 38u                   /* knob 2 build max: 0 rest, 1 hold, 2..38 notes */
 #define MB_REST   0u
 #define MB_HOLD   1u
+/* knob 2's value <-> a step value: the knob lists 0 rest, 1..37 notes, 38
+ * hold (Hld last); the grid keeps 0 rest, 1 hold, 2.. notes */
+#define MB_G2K(g) ((g) == MB_HOLD ? MB_MAXVAL : (g) > MB_HOLD ? (g) - 1u : (g))
+#define MB_K2G(k) ((k) == MB_MAXVAL ? MB_HOLD : (k) ? (k) + 1u : 0u)
 #define MB_NOPT   6u                    /* MENU options: */
 #define MB_O_TEMPO 0u                   /* TEMPO: 0 Pedal, else 39 + value BPM (40..250) */
 #define MB_O_SND  1u                    /* SOUND1, SOUND2: track 1 / 2's bus sound value */
@@ -315,6 +318,8 @@ typedef struct {
 #ifdef CH_REPORT
     ChMeter ch;                         /* chain meter report (chainmeter.h), probe builds only */
 #endif
+    uint32_t stx[2];                    /* knob 2's step text without the size warning (its bottom row) */
+    uint32_t itx[2][2];                 /* INFO knobs 2, 3: the bottom row text (Free: / Used:, the count) */
     uint32_t magic1;
 } MbState;
 
@@ -357,7 +362,7 @@ static const char mb_letter[13] = ".CCDDEFFGGAAB";
 #define MB_S_SAW    42u                 /* SOUND without a sound list: the own voice */
 #define MB_VBASE(o) ((o) == MB_O_LEN ? MB_S_LEN : MB_S_GRID)
 static const char mb_strs[] =
-    "MENU \0" "TRK1\0" "TRK2\0" "INFO\0" "SCRLL\0"
+    "MENU \0" "TRK1 \0" "TRK2 \0" "INFO\0" "SCRLL\0"
     "TEMPO\0" "SOUND1\0" "SOUND2\0" "LENGTH\0" "GRID\0" "CLEAR\0"
     "Pedal\0"
     "NO\0" "YES\0" "DONE\0"
@@ -390,45 +395,75 @@ static const char *mb_str(uint32_t i)
     return p;
 }
 
+/* INFO knob names. Knob 1: "INFO" while stopped, else "S:" + the step
+ * number. Knobs 2, 3: the note sounding on track k - 1 (its length's note
+ * symbol: font 0x17 16th, 0x18 8th, 0x19 quarter, 0x1A half; "." dotted;
+ * then the name; blank for a rest or while stopped); the bottom row text
+ * (Free: / Used:, then the count) goes to itx for mb_text. */
 #pragma CODE_SECTION(mb_info_name, ".text")
 #pragma FUNC_CANNOT_INLINE(mb_info_name)
-static uint32_t mb_info_name(volatile MbState *st, uint32_t k,
-                             volatile unsigned char *nm, uint32_t blink)
+static void mb_info_name(volatile MbState *st, uint32_t k,
+                         volatile unsigned char *nm, uint32_t blink)
 {
-    uint32_t x = 0u, h = 0u, t = 0u, u = 0u, lo = 0u, hi = 0u;
-    volatile uint32_t *old = st->nmc.words[k];
+    uint32_t x = 0u, h = 0u, t = 0u, lo = 0u, hi = 0u, il = 0u, ih = 0u;
     volatile uint32_t *dst = (volatile uint32_t *)nm;
     if (k == 0u && !st->play)
         lo = 'I' | 'N' << 8 | 'F' << 16 | 'O' << 24;
     else if (k == 1u) {
-        lo = blink ? 'U' | 's' << 8 | 'e' << 16 | 'd' << 24
+        il = blink ? 'U' | 's' << 8 | 'e' << 16 | 'd' << 24
                    : 'F' | 'r' << 8 | 'e' << 16 | 'e' << 24;
-        hi = ':';
-    }     else if (k == 0u) {
-        x = st->step + 1u;
-#pragma UNROLL(1)
-        while (x >= 100u) { x -= 100u; h++; }
-#pragma UNROLL(1)
-        while (x >= 10u) { x -= 10u; t++; }
-        u = x;
-        lo = 'S' | ':' << 8 | ('0' + h) << 16 | ('0' + t) << 24;
-        hi = '0' + u;
+        ih = ':';
     } else {
-        x = blink ? st->used : st->cap > st->used ? st->cap - st->used : 0u;
-#pragma UNROLL(1)
-        while (x >= 100u) { x -= 100u; h++; }
-#pragma UNROLL(1)
-        while (x >= 10u) { x -= 10u; t++; }
-        u = x;
-        lo = h ? ('0' + h) | ('0' + t) << 8 | ('0' + u) << 16 :
-             t ? ('0' + t) | ('0' + u) << 8 : '0' + u;
+        uint32_t neg = 0u;
+        if (k == 0u) x = st->step + 1u;
+        else {
+            neg = !blink && st->used > st->cap;    /* over: Free shows the shortfall with a minus */
+            x = blink ? st->used : neg ? st->used - st->cap : st->cap - st->used;
+        }
+        h = (x * 41u) >> 12;            /* x / 100, exact for x < 1000 */
+        x -= 100u * h;
+        t = (x * 205u) >> 11;           /* x / 10 */
+        x -= 10u * t;
+        if (k == 0u) {
+            lo = 'S' | ':' << 8 | ('0' + h) << 16 | ('0' + t) << 24;
+            hi = '0' + x;
+        } else {
+            il = h ? ('0' + h) | ('0' + t) << 8 | ('0' + x) << 16 :
+                 t ? ('0' + t) | ('0' + x) << 8 : '0' + x;
+            if (neg) il = '-' | il << 8;
+        }
     }
-    if (old[0] == lo && old[1] == hi) return 0u;
-    old[0] = lo;
-    old[1] = hi;
+    if (k) {
+        const volatile uint8_t *gr = st->grid[k - 1u];
+        uint32_t i = st->step, e, l, o, c;
+        st->itx[k - 1u][0] = il;
+        st->itx[k - 1u][1] = ih;
+        if (st->play && i < st->len) {
+#pragma UNROLL(1)
+            while (i && gr[i] == MB_HOLD) i--;
+            x = gr[i];
+            if (x - 2u < MB_MAXVAL - 1u) {         /* (a rest, or a hold at step 1: blank) */
+                for (e = i + 1u; e < st->len && gr[e] == MB_HOLD; e++) ;
+                l = (e - i) << st->ov[MB_O_GRID];     /* in 16ths (GRID is 0 / 1) */
+                o = 31u - _lmbd(1u, l);   /* glyph 0x17 + o: 1, 2, 4, 8 16ths */
+                if (o > 3u) o = 3u;
+                x -= 2u;                /* pitch 0..36 */
+                c = '2' + ((x * 43u) >> 9);        /* octave (x / 12) */
+                x = x - 12u * (c - '2') + 1u;      /* letter index 1..12 */
+                lo = (0x17u + o) | (uint32_t)mb_letter[x] << 8;
+                e = MB_SHARPS >> x & 1u;
+                lo |= e ? '#' << 16 | c << 24 : c << 16;
+                if (o && l == (3u << o >> 1)) {    /* dotted (a 16th has no dotted form) */
+                    if (e) hi = '.';
+                    else lo |= '.' << 24;
+                }
+            }
+        }
+    }
+    st->nmc.words[k][0] = lo;
+    st->nmc.words[k][1] = hi;
     dst[0] = lo;
     dst[1] = hi;
-    return 1u;
 }
 
 /* A sound value's level (value mod MB_LEVELS). */
@@ -524,7 +559,7 @@ static void mb_chain(volatile MbState *st, const ZmFw *t, uint32_t me, uint32_t 
     st->pslot[0] = me;
 #pragma UNROLL(1)
     for (i = 1u; i < ns; i++) {         /* owner range: up to the next storage user */
-        s = me + i < ns ? me + i : me + i - ns;
+        s = me + i; if (s >= ns) s -= ns;
         if (st->usr >> s & 1u) break;
         inr |= 1u << s;
     }
@@ -541,7 +576,7 @@ static void mb_chain(volatile MbState *st, const ZmFw *t, uint32_t me, uint32_t 
     if (st->unset) mark = 0u;
 #pragma UNROLL(1)
     for (i = 1u; i < ns && !sb; i++) {  /* SndBank */
-        s = me + i < ns ? me + i : me + i - ns;
+        s = me + i; if (s >= ns) s -= ns;
         if ((inr & dk) >> s & 1u) {
             st->pslot[1] = s;
             sb = 1u;
@@ -556,7 +591,7 @@ static void mb_chain(volatile MbState *st, const ZmFw *t, uint32_t me, uint32_t 
         f = 0u;                         /* a SndBank seen before us */
 #pragma UNROLL(1)
         for (i = 1u; i < ns; i++) {
-            s = me >= i ? me - i : me + ns - i;
+            s = me + ns - i; if (s >= ns) s -= ns;
             if (st->usr >> s & 1u) {
                 if (ZM_U32(t->rec + 44u * s + 4u) != MB_ID) st->sbout = f;
                 break;
@@ -568,7 +603,7 @@ static void mb_chain(volatile MbState *st, const ZmFw *t, uint32_t me, uint32_t 
     for (f = 1u; f <= 4u; f++)          /* Floppies with markers, in marker order */
 #pragma UNROLL(1)
         for (i = 1u; i < ns; i++) {
-            s = me + i < ns ? me + i : me + i - ns;
+            s = me + i; if (s >= ns) s -= ns;
             if (((inr & dp) >> s & 1u) && (ZM_U32(t->tab + 44u * s + 8u) & 15u) == MB_FL_MARK + f) {
                 if (np < MP_MAXPARTS) st->pslot[np++] = s;
                 inr &= ~(1u << s);
@@ -579,7 +614,7 @@ static void mb_chain(volatile MbState *st, const ZmFw *t, uint32_t me, uint32_t 
     if (mark)
 #pragma UNROLL(1)
         for (i = 1u; i < ns; i++) {     /* the other Floppies: the next markers */
-            s = me + i < ns ? me + i : me + i - ns;
+            s = me + i; if (s >= ns) s -= ns;
             if (((inr & dp) >> s & 1u) && mf < 4u && np < MP_MAXPARTS) {
                 mf++;
                 zm_set_col(t, s, 2u, (ZM_U32(t->tab + 44u * s + 8u) & 0x1FF0u) | (MB_FL_MARK + mf));
@@ -653,7 +688,8 @@ static void mb_load(volatile MbState *st, uint32_t patch)
     n = mp_unpack((const uint32_t *)st->rw, st->np, st->sb, st->grid[0], st->grid[1],
                   &s8, &tp, &st->used);
     st->ov[MB_O_TEMPO] = tp;
-    st->ov[MB_O_LEN] = n == 16u ? 0u : n == 32u ? 1u : n == 64u ? 2u : 3u;
+    x = 27u - _lmbd(1u, n);             /* log2(n) - 4: 16 .. 128 -> 0 .. 3 */
+    st->ov[MB_O_LEN] = x > 3u ? 3u : x;
     st->ov[MB_O_GRID] = s8;
     x = (st->rw[0] >> MP_KEY_BITS ^ MB_SND_X) & 511u;
     st->ov[MB_O_SND] = x > MB_OMAX(MB_O_SND) ? MB_SND_DEF : x;
@@ -703,8 +739,8 @@ static void mb_write(volatile MbState *st, const ZmFw *t, const volatile uint32_
             if (q && c == 0u && !sbp)
                 v = (v & ~15u) | (MB_FL_MARK + q - st->sb);
             o = 44u * s + 4u * (2u + c);
-            if (ZM_U32(t->tab + o) != v) *(volatile uint32_t *)(uintptr_t)(t->tab + o) = v;
-            if (ZM_U32(t->rec + o) != v) *(volatile uint32_t *)(uintptr_t)(t->rec + o) = v;
+            *(volatile uint32_t *)(uintptr_t)(t->tab + o) = v;
+            *(volatile uint32_t *)(uintptr_t)(t->rec + o) = v;
             if (!q) {
                 st->sh[c - 3u] = v;
                 st->pend[c - 3u] = v;
@@ -918,6 +954,16 @@ static void mb_store(volatile MbState *st, const ZmFw *t, uint32_t me, uint32_t 
     }
 }
 
+/* DrumBox slot s: its Tempo word in the table row back to its record's (no
+ * sync bits: on its own at once). */
+MB_COLD(mb_dback)
+static void mb_dback(const ZmFw *t, uint32_t s)
+{
+    if (s < t->slots && ZM_U32(t->rec + 44u * s + 4u) == MB_DB_ID)
+        *(volatile uint32_t *)(uintptr_t)(t->tab + 44u * s + 4u * MB_DB_TEMPO)
+            = ZM_U32(t->rec + 44u * s + 4u * MB_DB_TEMPO);
+}
+
 /* DrumBox in the chain (the first one; none while SongBox leads, i.e. its
  * clock word carries MB_SB_SYNC: it drives DrumBox then, and DrumBox's
  * Tempo word gets its record's value back once) plays its own song (its
@@ -945,9 +991,7 @@ static void mb_drums(volatile MbState *st, const ZmFw *t, uint32_t me, uint32_t 
     }
     st->sbslot = sb;
     if (sb != MB_NOSLOT && st->sbage < MB_SB_HOLD) {
-        if (st->dslot < t->slots && ZM_U32(t->rec + 44u * st->dslot + 4u) == MB_DB_ID)
-            *(volatile uint32_t *)(uintptr_t)(t->tab + 44u * st->dslot + 4u * MB_DB_TEMPO)
-                = ZM_U32(t->rec + 44u * st->dslot + 4u * MB_DB_TEMPO);
+        mb_dback(t, st->dslot);
         ds = MB_NOSLOT;
     }
     st->dslot = ds;
@@ -959,7 +1003,7 @@ static void mb_drums(volatile MbState *st, const ZmFw *t, uint32_t me, uint32_t 
     w |= MB_DB_SYNC | st->dt | (*tb & MB_DB_READY);    /* DrumBox's bit kept */
     if (st->play && st->sv)             /* the quarter: 16ths into the bar / 4 */
         w |= MB_DB_PLAY | ((st->ov[MB_O_GRID] ? st->step << 1 : st->step) >> 2 & 3u) << MB_DB_QSH;
-    if (*tb != w) *tb = w;
+    *tb = w;
 }
 #define MB_EDITED(st) ((st)->pk = 1u, (st)->pwait = MB_PK_WAIT)
 #define MB_DRUMS(go) do { if (dz) mb_drums(st, dz, (uint32_t)ctx[0], (go)); } while (0)
@@ -1120,11 +1164,8 @@ void Fx_SFX_MeloBox(unsigned int *ctx)
     if (own) {
         dz = &zm_fws[fw - 1u];
         if (!st->sv || (!st->play && st->tick == 0u)) MB_DRUMS(st->sv);
-    } else if (fw && st->dslot < zm_fws[fw - 1u].slots) {
-        x = 44u * st->dslot;
-        if (ZM_U32(zm_fws[fw - 1u].rec + x + 4u) == MB_DB_ID)
-            *(volatile uint32_t *)(uintptr_t)(zm_fws[fw - 1u].tab + x + 4u * MB_DB_TEMPO)
-                = ZM_U32(zm_fws[fw - 1u].rec + x + 4u * MB_DB_TEMPO);
+    } else if (fw) {
+        mb_dback(&zm_fws[fw - 1u], st->dslot);
         st->dslot = MB_NOSLOT;
     }
     /* Being replaced or removed (known OS, our slot's record is another
@@ -1209,6 +1250,7 @@ void Fx_SFX_MeloBox(unsigned int *ctx)
         } else {
             if (st->off >= n) st->off = n - 1u;
             v2 = st->grid[mode - 1u][st->off];
+            v2 = MB_G2K(v2);
             v3 = st->off;
         }
         MB_JUMP(MB_EDIT, v2, r2);
@@ -1263,13 +1305,14 @@ void Fx_SFX_MeloBox(unsigned int *ctx)
             /* scrolled: knob 2 jumps to its new step's value */
             st->off = x;
             g = x < n ? grid[x] : 0u;
+            g = MB_G2K(g);
             MB_JUMP(MB_EDIT, g, r2);
             st->edit = r2;
         } else if (r2 != st->edit) {
             /* knob 2 turned: the value of its step */
             st->edit = r2;
             if (x < n) {
-                grid[x] = (uint8_t)r2;
+                grid[x] = (uint8_t)MB_K2G(r2);
                 MB_EDITED(st);
             } else {
                 g = 0u;                 /* END / INFO are read-only */
@@ -1314,7 +1357,7 @@ void Fx_SFX_MeloBox(unsigned int *ctx)
     if (st->mode == MB_INFO) {
         blink = TSCL >> 28 & 1u;
         if (st->play) r3 |= (st->step & 31u) << 24 | 1u << 29;
-        r2 = st->used | st->cap << 10 | blink << 20;
+        r2 = st->used | st->cap << 10 | blink << 20 | (st->step & 127u) << 21;  /* (the notes are the names) */
     } else
         r2 |= MB_WARNING(st) << 24;
 #ifdef MB_FULLWHY
@@ -1355,23 +1398,27 @@ void Fx_SFX_MeloBox(unsigned int *ctx)
             else { c2 = '_'; c3 = (uint32_t)mb_letter[g]; }
         }
         if (st->mode == MB_INFO)
-            changed |= mb_info_name(st, k, nm, blink);
+            { mb_info_name(st, k, nm, blink); changed = 1u; }
         else {
 #pragma UNROLL(1)
         for (i = 0u; i < 8u; i++) {
-            unsigned char v;
+            unsigned char v, w;
+            w = item == 0u ? 0u :
+                item == nmax + 1u ? (i == 0u ? 'E' : i == 1u ? 'N' : i == 2u ? 'D' : 0u) :
+                item > nmax ? 0u :
+                i == 0u ? (unsigned char)('0' + tens) :
+                i == 1u ? (unsigned char)('0' + x - 10u * tens) :
+                i == 2u ? (unsigned char)c2 :
+                i == 3u ? (unsigned char)c3 :
+                i == 4u ? (unsigned char)c4 : 0u;
+            v = w;
             if (q) {
                 v = end ? 0u : (unsigned char)q[i];
                 if (v == 0u) end = 1u;
-            } else {
-                v = item == 0u ? 0u :
-                    item == nmax + 1u ? (i == 0u ? 'E' : i == 1u ? 'N' : i == 2u ? 'D' : 0u) :
-                    item > nmax ? 0u :
-                    i == 0u ? (unsigned char)('0' + tens) :
-                    i == 1u ? (unsigned char)('0' + x - 10u * tens) :
-                    i == 2u ? (unsigned char)c2 :
-                    i == 3u ? (unsigned char)c3 :
-                    i == 4u ? (unsigned char)c4 : 0u;
+            }
+            if (k == MB_EDIT && ((volatile unsigned char *)st->stx)[i] != w) {   /* the step text, for the bottom row while the warning blinks */
+                ((volatile unsigned char *)st->stx)[i] = w;
+                changed = 1u;           /* (the names stay the warning: redraw the value) */
             }
 #if defined(MB_FULLWHY) && !defined(MB_SELFTEST)
             if (MB_WARNING(st) && k != MB_EDIT) {     /* test build: knob 1 "B" + the packer's bits; knob 3 the
@@ -1640,8 +1687,7 @@ void Fx_SFX_MeloBox(unsigned int *ctx)
 /* ---- knob texts (UI thread) ---- */
 
 /* Knob k (0-based), value v: knob 1 MENU / TRK1 / TRK2 / INFO; knob 2 its own
- * name (a track: descriptor entry 3 as the audio callback wrote it; on
- * steps 1, 5, 9, .. glyph 0x1D + "_" over the step number) or the
+ * name (a track: descriptor entry 3 as the audio callback wrote it) or the
  * MENU option; knob 3 SCRLL or the MENU option's value (TEMPO: Pedal or
  * the BPM). The INFO item is in the step names. One shared copy in .text. */
 #pragma CODE_SECTION(mb_text, ".text")
@@ -1654,49 +1700,21 @@ static int mb_text(uint32_t k, uint32_t v, char *s)
     uint32_t menu = st && st->mode == 0u, o, x, lv = MB_LEVELS, d = 0u;
     int n = 0;
     if (k == MB_MODE) p = mb_str(MB_S_MODE + (v < MB_INFO ? v : MB_INFO));
-    else if (st && st->mode == MB_INFO) {
-        /* the note sounding on track k - 1: its length's note symbol (font
-         * 0x17 16th, 0x18 8th, 0x19 quarter, 0x1A half, "." dotted) + name */
-        const volatile uint8_t *gr = st->grid[k - 1u];
-        uint32_t i = st->step, e, l, bs = 1u;
-        s[0] = 0;
-        if (!st->play || i >= st->len) return 0;
-#pragma UNROLL(1)
-        while (i && gr[i] == MB_HOLD) i--;
-        x = gr[i];
-        if (x < 2u || x > MB_MAXVAL) return 0;     /* a rest (or a hold at step 1): blank */
-        e = i + 1u;
-#pragma UNROLL(1)
-        while (e < st->len && gr[e] == MB_HOLD) e++;
-        l = (e - i) << (st->ov[MB_O_GRID] ? 1u : 0u);     /* in 16ths */
-        o = 0u;                         /* glyph 0x17 + o: 1, 2, 4, 8 16ths */
-#pragma UNROLL(1)
-        while (o < 3u && bs * 2u <= l) { bs <<= 1; o++; }
-        s[n++] = (char)(0x17u + o);
-        x -= 2u;                        /* pitch 0..36 */
-        d = (x * 43u) >> 9;             /* octave (x / 12) */
-        x = x - 12u * d + 1u;           /* letter index 1..12 */
-        s[n++] = mb_letter[x];
-        if (MB_SHARPS >> x & 1u) s[n++] = '#';
-        s[n++] = (char)('2' + d);
-        if (l == bs + (bs >> 1)) s[n++] = '.';
-        s[n] = 0;
-        return n;
-    }
-    else if (k == MB_EDIT && menu) p = mb_str(MB_S_OPT + (v < MB_NOPT ? v : MB_NOPT - 1u));
-    else if (k == MB_EDIT) {
+    else if ((st && st->mode == MB_INFO) || (k == MB_EDIT && !menu)) {
+        /* INFO knobs 2, 3: Free: / Used: and the count (the notes are the
+         * names); a track's knob 2: its own name */
+        if (st && st->mode == MB_INFO) nm = (const volatile unsigned char *)st->itx[k - 1u];
+        else if (st && st->over) nm = (const volatile unsigned char *)st->stx;   /* the name is the blinking "save:": the step text */
 #pragma UNROLL(1)
         while (n < 7 && nm[n] >= ' ' && nm[n] <= '~') {
             s[n] = (char)nm[n];
             n++;
         }
-        if (n > 1 && nm[0] <= '9' && st && !(st->off & 3u)) {  /* step 1, 5, 9, ..: a mark for the number */
-            s[0] = 0x1D;
-            s[1] = '_';
-        }
         s[n] = 0;
         return n;
-    } else if (menu) {
+    }
+    else if (k == MB_EDIT && menu) p = mb_str(MB_S_OPT + (v < MB_NOPT ? v : MB_NOPT - 1u));
+    else if (menu) {
         o = st->opt < MB_NOPT ? st->opt : MB_NOPT - 1u;
         x = mb_o3(st, o, 1u);
         if (v > x) v = x;
@@ -1730,6 +1748,8 @@ static int mb_text(uint32_t k, uint32_t v, char *s)
     } else p = mb_str(MB_S_SCRLL);
 #pragma UNROLL(1)
     for (; p && n < 7 && p[n]; n++) s[n] = p[n];
+    if (k == MB_MODE && (v == 1u || v == 2u) && st && !(st->off & 3u))
+        s[4] = 0x19;                    /* TRK1 / TRK2 (padded to 5 chars): the mark on steps 1, 5, 9, .. */
     if (lv < MB_LEVELS) {               /* SOUND: ":" + the level x 5, two digits ("EP:70") */
         s[n++] = ':';
         s[n++] = (char)('0' + (lv >> 1));

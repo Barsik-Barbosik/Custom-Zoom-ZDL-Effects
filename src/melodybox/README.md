@@ -1,4 +1,4 @@
-# MelodyBox — note sequencer / player (in development)
+# MelodyBox — note sequencer / player
 
 <img src="../../docs/images/melodybox.png" width="538" height="358" alt="MelodyBox screen image">
 
@@ -20,19 +20,22 @@ through.
   to C5. The list starts with an empty item and ends with `END`.
 - **INFO:** choose the last value on knob 1. While playing, its first name
   shows the playing step (`S:001`, `S:002`, `S:003`,
-  ...); when stopped it reads `INFO`. The second name alternates between
-  `Free:` and `Used:` while the third shows the corresponding bit count,
-  about every 1.5 seconds, like SongBox. `Used` includes the key and sound settings;
-  `Free` is zero if the melody needs more space than is available.
-  While playing, the values under knobs 2 and 3 show the note sounding on
-  TRK1 and TRK2: a note symbol for its length (16th, 8th, quarter, half; a
-  dot after the name = dotted) and its name (`C#3`); a rest stays blank.
+  ...); when stopped it reads `INFO`. The value under knob 2 alternates
+  between `Free:` and `Used:` while the value under knob 3 shows the
+  corresponding bit count, about every 1.5 seconds, like SongBox. `Used`
+  includes the key and sound settings; if the melody needs more space than
+  is available, `Free` shows the shortfall with a minus sign (`-27`) and
+  `Used` the bits it needs. While playing, the names of knobs 2 and 3 show
+  the note sounding on TRK1 and TRK2: a note symbol for its length (16th,
+  8th, quarter, half; a dot after the name = dotted) and its name (`C#3`);
+  a rest stays blank.
 - **Knob 3 ("SCRLL")** moves the view: turned right, the knobs show steps
   01-02-03, then 02-03-04, and so on, ending with `END`. Both tracks keep
   the same view, so switching tracks shows the same steps.
-- **Knob 2** sets the value of the step it shows (rest, hold, C2 … C5).
-  After a scroll it jumps to the new step's value. On steps 01, 05, 09, 13, ...
-  its value text shows a small mark instead of the step number.
+- **Knob 2** sets the value of the step it shows (rest, C2 … C5, hold: hold
+  is the last value). After a scroll it jumps to the new step's value.
+  While knob 2 shows step 01, 05, 09, 13, ... the value text of knob 1
+  (`TRK1` / `TRK2`) ends with a small mark, to count the beats.
 - **MENU:** knob 2 picks the setting, the knob names ask its question and
   knob 3 gives the answer:
 
@@ -65,7 +68,7 @@ through.
   are locked: a turn springs back. Each is named `Data` and shows
   `Data`.
 
-Status: the step editor, both tracks, the settings, playback over SndBank
+Version 1.0.0. Status: the step editor, both tracks, the settings, playback over SndBank
 and the own voices, saving / loading with the patch, DrumBox following
 and following SongBox work on the B1Xon 1.30 (G1on family). Untested on the MS pedals.
 

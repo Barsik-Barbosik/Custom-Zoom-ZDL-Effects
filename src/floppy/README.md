@@ -20,9 +20,9 @@ knob values.
   the patch is safe.
 - **Announces its knobs** in an [fxinfo](../common/fxinfo/README.md) info
   block (a data item: knobs 1-9 and their bits), so effects can find it
-  without knowing its id (in development; not in the released 1.0.x).
+  without knowing its id (new in 1.1.0).
 
-Version 1.0.1. Status: works on the G1Xon 1.21 and B1Xon 1.30 (G1on family). Untested on the MS pedals
+Version 1.1.0. Status: works on the G1Xon 1.21 and B1Xon 1.30 (G1on family). Untested on the MS pedals
 (MS-70CDR 2.10, MS-50G 3.10, MS-60B 2.10): please report if saved data
 comes back wrong there.
 
