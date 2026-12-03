@@ -6,15 +6,14 @@ Custom effects (ZDL) for Zoom pedals of the MultiStomp / G1on / B1on family.
 |---|---|---|---|---|---|
 | [AutoKnob](src/autoknob/README.md) | <a href="src/autoknob/README.md"><img src="src/autoknob/screen.png" width="192" height="128" alt="AutoKnob on the pedal's screen"></a> | SFX | LFO that moves a knob of another effect in the patch, stock effects too: six waves, Rate, Low / High range, optional knob page that follows | — | [Releases](../../releases) |
 | [AutoKnob 2](src/autoknob2/README.md) | <a href="src/autoknob2/README.md"><img src="src/autoknob2/screen.png" width="192" height="128" alt="AutoKnob 2 on the pedal's screen"></a> | SFX | Two LFOs, each moving a knob of another effect: AutoKnob's waves, Rate and range per LFO, plus Phase; with equal Rates they run locked together | — | [Releases](../../releases) |
-| [DrumBox](src/drumbox/README.md) | <a href="src/drumbox/README.md"><img src="src/drumbox/screen.png" width="192" height="128" alt="DrumBox on the pedal's screen"></a> | SFX | Drum machine: 150 beats, 150 fills, 22 kits, songs of two sections | [Video](https://www.youtube.com/watch?v=9CBZu1qY9KA "DrumBox: a custom drum machine effect for Zoom pedals that load ZDL effects") | [Releases](../../releases) |
-| [SongBox](src/songbox/README.md) | <a href="src/songbox/README.md"><img src="src/songbox/screen.png" width="192" height="128" alt="SongBox on the pedal's screen"></a> | SFX | Chord song sequencer: songs of up to 128 bars written on the pedal, two organs, electric piano, marimba, kalimba, synth and pluck chords with five basses, each part with its own level, drives DrumBox. Needs Floppy | — | [Releases](../../releases) |
-| [MelodyBox](src/melodybox/README.md) | <a href="src/melodybox/README.md"><img src="src/melodybox/screen.png" width="192" height="128" alt="MelodyBox on the pedal's screen"></a> | SFX | Note sequencer: two tracks of up to 128 steps written on the pedal, played through SndBank (or a simple built-in voice without it); follows SongBox's clock | — | [Releases](../../releases) |
+| [DrumBox](src/drumbox/README.md) | <a href="src/drumbox/README.md"><img src="src/drumbox/screen.png" width="192" height="128" alt="DrumBox on the pedal's screen"></a> | SFX | Drum machine: 150 beats, 150 fills, 22 kits, songs of two sections | [Video](https://www.youtube.com/watch?v=9CBZu1qY9KA "DrumBox: a custom drum machine effect for Zoom pedals that load ZDL effects"), [Video with SongBox + MelodyBox](https://www.youtube.com/watch?v=gUxR2dt5vnY "SongBox + MelodyBox + DrumBox playing together on one pedal") | [Releases](../../releases) |
+| [SongBox](src/songbox/README.md) | <a href="src/songbox/README.md"><img src="src/songbox/screen.png" width="192" height="128" alt="SongBox on the pedal's screen"></a> | SFX | Chord song sequencer: songs of up to 128 bars written on the pedal, two organs, electric piano, marimba, kalimba, synth and pluck chords with five basses, each part with its own level, drives DrumBox. Needs Floppy | [Video](https://www.youtube.com/watch?v=gUxR2dt5vnY "SongBox + MelodyBox + DrumBox playing together on one pedal") | [Releases](../../releases) |
+| [MelodyBox](src/melodybox/README.md) | <a href="src/melodybox/README.md"><img src="src/melodybox/screen.png" width="192" height="128" alt="MelodyBox on the pedal's screen"></a> | SFX | Note sequencer: two tracks of up to 128 steps written on the pedal, played through SndBank (or a simple built-in voice without it); follows SongBox's clock | [Video](https://www.youtube.com/watch?v=gUxR2dt5vnY "SongBox + MelodyBox + DrumBox playing together on one pedal") | [Releases](../../releases) |
 | [Floppy](src/floppy/README.md) | <a href="src/floppy/README.md"><img src="src/floppy/screen.png" width="192" height="128" alt="Floppy on the pedal's screen"></a> | SFX | Silent storage effect: saves SongBox's song in the patch | — | [Releases](../../releases) |
 | [SndBank](src/sndbank/README.md) | <a href="src/sndbank/README.md"><img src="src/sndbank/screen.png" width="192" height="128" alt="SndBank on the pedal's screen"></a> | SFX | Sound source for MelodyBox and SongBox: 9 sounds (room for up to 25, more to come in updates), 8 shared voices, notes arrive over the MIDI bus; silent on its own. Its 9 Data knobs also store songs and melodies, like a Floppy | — | [Releases](../../releases) |
 
 How to combine SongBox, MelodyBox, DrumBox, SndBank and Floppy in one
 patch, with examples: [Using the effects together](docs/PATCH-CHAINS.md).
-
 More effects will follow.
 
 ## Pedals
@@ -23,10 +22,10 @@ These pedals use the ZDL effect format (`.ZDL` files):
 
 | Pedal | Firmware | DrumBox | SongBox + Floppy | MeloBox + SndBank | AutoKnob | AutoKnob 2 |
 |---|----------|---|---|---|---|---|
-| Zoom G1Xon | 1.21     | **Works** (all features tested) | **Works** (all features tested) | Untested | Untested | Untested |
+| Zoom G1Xon | 1.21     | **Works** | **Works** | Untested | Untested | Untested |
 | Zoom G1on | 1.21     | Untested | Untested | Untested | Untested | Untested |
 | Zoom B1on | 1.30     | Untested | Untested | Untested | Untested | Untested |
-| Zoom B1Xon | 1.30     | **Works** (all features tested) | **Works** (all features tested) | **Works** | **Works** | **Works** |
+| Zoom B1Xon | 1.30     | **Works** | **Works** | **Works** | **Works** | **Works** |
 | Zoom MS-70CDR | 2.10     | **Works** (tested by a user) | Untested | Untested | Untested | Untested |
 | Zoom MS-50G | 3.10     | Untested | Untested | Untested | Untested | Untested |
 | Zoom MS-60B | 2.10     | Untested | Untested | Untested | Untested | Untested |
