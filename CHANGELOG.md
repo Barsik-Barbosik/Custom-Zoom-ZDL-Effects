@@ -13,11 +13,14 @@ Files in `dist/` and on the Releases page:
 |---|---|---|---|---|
 | `DrumBox.ZDL` | 32,319 B | 8 | - | `f5e3ba8ee72af744e022f3916ba3eed96b45ca6ed48b8ac52425a0ce8b6c920f` |
 | `SongBox.ZDL` | 32,310 B | 8 | - | `5e9665b8a0888356459efd384bb60569a1ac36b01e2d4f08dc267a969fcf7580` |
-| `MeloBox.ZDL` | 32,659 B | 8 | - | `92056f2ce46fd4b536cac7d83ea8e12088519adfb06af63f39db1082821e4c0d` |
+| `MeloBox.ZDL` | 32,659 B | 8 | - | `73582bae7c6cbab00cc90c450d83d39848cc70596f6e317f523f518ba6c9edf4` |
 | `SndBank.ZDL` | 12,827 B | 4 | - | `2237c2e68aa39076310c647bbba7af3398106023750cd80384c12a8033b3eda5` |
 | `Floppy.ZDL` | 4,075 B | 1 | 1 | `e4d1dddc5185c893a030533d098df1edbd4baf56c2b3aa019ebbf5f6391c591b` |
 | `AutoKnb1.ZDL` | 12,210 B | 3 | 6 | `39978e233a7317bda9528ca44841c27afe431c5d27382a237b6a889c4fcdfc63` |
 | `AutoKnb2.ZDL` | 15,750 B | 4 | 10 | `1d40c70a958015bddd554d041b662aa083bd5e330652a4e7476f82ece20b2a61` |
+
+Tested on the B1Xon 1.30. On the MS pedals only DrumBox has run (MS-70CDR,
+by a user); everything else should work there, but is untested.
 
 ### AutoKnob 1.11.0 and AutoKnob 2 1.11.0
 

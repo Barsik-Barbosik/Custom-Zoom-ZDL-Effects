@@ -25,6 +25,9 @@ else the oldest one. A sender gone from the chain ends its notes.
   arrive a channel plays PB at normal volume. A new volume plays at once,
   a new sound from the next note. Voices that are silent are not computed
   (less DSP load).
+  SndBank has 9 sounds now. MelodyBox and SongBox already handle a sound
+  list of up to 25, so later SndBank updates can add sounds up to 25
+  without changing them.
 - **No knobs to play with.** All 9 knobs are storage for the sender's song
   or melody (like a Floppy) and are locked: a turn springs back. Each is named `Data` and shows
   `Data`.
