@@ -1,5 +1,34 @@
 # Changelog
 
+## release-2026-12-04: MelodyBox 1.1.0, SndBank 1.1.0
+
+Both together (MelodyBox's second-instance channels 5 and 6 need the new
+SndBank; the other effects of release-2026-12-03 are unchanged). ZDL
+headers: MelodyBox `1.10`, SndBank `1.10`.
+
+| File | Size | Flash blocks | DSP cost | sha256 |
+|---|---|---|---|---|
+| `MeloBox.ZDL` | 31,926 B | 8 | - | `9319983181d6a536e06154f6942d7b3948ec2f82a3cc21e59fe4a5b805209376` |
+| `SndBank.ZDL` | 12,859 B | 4 | - | `ca9afa39545e79a9c3bf7c7fdd7bd55285d218e6331a668d9fb800229890fbbb` |
+
+Tested on the B1Xon 1.30; untested on the MS pedals.
+
+### MelodyBox 1.1.0
+
+- **Two MelodyBoxes in one patch play together** (four tracks, e.g.
+  `MelodyBox | SndBank | MelodyBox | Floppy | DrumBox`). The first one in
+  the chain leads: the second plays the same step with its tempo and
+  starts and stops with it; its own footswitch only mutes it. Only the
+  first one drives DrumBox. With a SongBox that has a song, both follow
+  SongBox as before.
+- The second MelodyBox plays on MIDI channels 5 and 6 (the first keeps 1
+  and 2, SongBox 3 and 4); a third one plays on its own voices.
+- Smaller file (31,926 B, was 32,659 B) through the linker's size options.
+
+### SndBank 1.1.0
+
+- **MIDI channels 1-6** (were 1-4), for the second MelodyBox.
+
 ## release-2026-12-03: SongBox 1.17.0, MelodyBox 1.0.0, SndBank 1.0.0, DrumBox 1.17.0, Floppy 1.1.0, AutoKnob 1.11.0, AutoKnob 2 1.11.0
 
 SongBox, MelodyBox, SndBank and DrumBox must be released together (older

@@ -137,9 +137,10 @@ same call; a receiver before it hears it one call later (~0.18 ms).
 |---|---|
 | 1, 2 | MelodyBox: track 1, track 2 |
 | 3, 4 | SongBox: bass, chords |
-| 5..16 | free |
+| 5, 6 | a second MelodyBox: track 1, track 2 |
+| 7..16 | free |
 
-A new sending effect takes free channels. SndBank plays channels 1-4
+A new sending effect takes free channels. SndBank plays channels 1-6
 (8 voices shared by all of them).
 
 ## Messages

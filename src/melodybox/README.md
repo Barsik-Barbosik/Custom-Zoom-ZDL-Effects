@@ -68,11 +68,18 @@ The pedal's three knobs show only a small part of the whole editor:
   loops (a melody shorter than the song repeats inside it). Added while
   the song plays, MelodyBox comes in at once at the right place. With an
   empty song MelodyBox leads, as without SongBox.
+- **Two MelodyBoxes in one patch play together** (four tracks, e.g.
+  `MelodyBox | SndBank | MelodyBox | Floppy | DrumBox`): the first one in
+  the chain leads and the second plays the same step with the first's
+  tempo, starting and stopping with it (its own footswitch only mutes it).
+  The second one plays on MIDI channels 5 and 6 of SndBank, a third one
+  uses its own voices. Only the first drives DrumBox. With a SongBox that
+  has a song, both follow SongBox.
 - **Knobs 4-9 hold stored data** (the start of the saved melody) and
   are locked: a turn springs back. Each is named `Data` and shows
   `Data`.
 
-Version 1.0.0. Status: the step editor, both tracks, the settings, playback over SndBank
+Version 1.1.0. Status: the step editor, both tracks, the settings, playback over SndBank
 and the own voices, saving / loading with the patch, DrumBox following
 and following SongBox work on the B1Xon 1.30 (G1on family). Untested on the MS pedals.
 

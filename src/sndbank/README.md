@@ -7,9 +7,9 @@ it. Put one SndBank anywhere in the same patch; it finds its notes by
 itself. On its own it is silent and passes the audio through.
 
 The notes come over the [MIDI bus](../common/midibus/README.md). SndBank
-works like a multi-channel MIDI synth: it plays channels 1-4 from every
+works like a multi-channel MIDI synth: it plays channels 1-6 from every
 sender, and each sending effect keeps to its own channels (MelodyBox 1
-and 2, SongBox 3 and 4). One SndBank serves all of them, e.g.
+and 2, SongBox 3 and 4, a second MelodyBox 5 and 6). One SndBank serves all of them, e.g.
 `SongBox | Floppy | MelodyBox | SndBank | DrumBox`: every effect in a
 chain costs the pedal some DSP time of its own, and a second SndBank made
 that patch crackle. Its 8 voices are shared: a note takes a free voice,
@@ -37,7 +37,7 @@ else the oldest one. A sender gone from the chain ends its notes.
   channels.
 - **Footswitch off:** silent.
 
-Version 1.0.0. Status: the voices, the sounds and their volumes work on the B1Xon 1.30
+Version 1.1.0. Status: the voices, the sounds and their volumes work on the B1Xon 1.30
 (G1on family), with the notes over the MIDI bus from MelodyBox and
 SongBox together (one SndBank, a 5-effect patch without crackle). Untested
 on the MS pedals. The sound engine is
@@ -47,7 +47,7 @@ SongBox's, unchanged.
 
 | File | Purpose |
 |---|---|
-| `sndbank.c` | Audio function `Fx_SFX_SndBank`: MIDI in (channels 1-4, every sender), SongBox's engine (8 shared voices), knob lock |
+| `sndbank.c` | Audio function `Fx_SFX_SndBank`: MIDI in (channels 1-6, every sender), SongBox's engine (8 shared voices), knob lock |
 | `build.py` | Builds `SndBank.ZDL` (`--out` required until the first release; `--cpuprobe` / `--cpuparts` / `--chain`: load meters, test builds only) |
 
 Shared code: `src/common/midibus/midibus.h` (MIDI in),
