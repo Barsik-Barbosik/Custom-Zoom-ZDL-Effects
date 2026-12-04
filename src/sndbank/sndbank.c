@@ -5,9 +5,10 @@
  * no knobs to play with: its 9 knobs hold stored data (the patch field
  * widths of Floppy, 13,13,13,8,8,8,8,27,8 bits) and are locked.
  *
- * It plays MIDI channels 1-4 from every sender on the bus, like a
- * multi-channel MIDI synth: MelodyBox sends its tracks on channels 1 / 2,
- * SongBox its bass / chords on 3 / 4 (src/common/midibus/README.md). One
+ * It plays MIDI channels 1-6 from every sender on the bus, like a
+ * multi-channel MIDI synth: MelodyBox sends its tracks on channels 1 / 2
+ * (a second MelodyBox in the chain on 5 / 6), SongBox its bass / chords on
+ * 3 / 4 (src/common/midibus/README.md). One
  * SndBank for all senders: each effect in a chain costs the OS ~3 % of a
  * call besides its own work, and a second SndBank its idle work again.
  *
@@ -82,7 +83,7 @@
 
 #pragma CODE_SECTION(Fx_SFX_SndBank, ".audio")
 
-#define SB_MAGIC  0x53424E42u           /* "SBNB"; new value on any state layout change */
+#define SB_MAGIC  0x53424E43u           /* "SBNC";new value on any state layout change */
 #define SB_ID     ((7u << 24) | 531u)  /* own record word (SFX, FXID in build.py) */
 #define SB_WT_STEP 1u                   /* wavetable rows per call (SongBox: SS_WT_STEP 3, ~4,000 cycles, in its
                                          * count-in); 1 keeps the peak low when SndBank moves to another slot
@@ -90,7 +91,7 @@
 #define SB_LOOK   64u                   /* calls between looks (~12 ms) */
 #define SB_LWAIT  16u                   /* looks before the shadow is taken (~190 ms) */
 #define SB_NK     9u                    /* knobs (columns 2..10) */
-#define SB_NCH    4u                    /* MIDI channels 1..4 */
+#define SB_NCH    6u                    /* MIDI channels 1..6 */
 #define SB_COL    2u                    /* knob 1's column in the slot rows */
 #define SB_LVL    10u                   /* level without CC 7 (x1) */
 #define SB_NV     8u                    /* voices (one pool) */
@@ -294,7 +295,7 @@ void Fx_SFX_SndBank(unsigned int *ctx)
 #pragma UNROLL(1)
         for (i = 0u; i < sizeof(SbState); ++i) b[i] = 0u;
         st->lslot = own;
-        st->in.chmask = (1u << SB_NCH) - 1u;    /* channels 1..4 */
+        st->in.chmask = (1u << SB_NCH) - 1u;    /* channels 1..6 */
 #pragma UNROLL(1)
         for (i = 0u; i < SB_NCH; ++i) st->psnd[i] = st->plvl[i] = SB_NONE;
         st->magic0 = SB_MAGIC;
@@ -393,7 +394,7 @@ void Fx_SFX_SndBank(unsigned int *ctx)
             st->ph = 0u;
 #pragma UNROLL(1)
         while (mb_in_next(mi, &ms, &d1, &d2)) {
-            c = ms & 15u;               /* 0..3 (chmask) */
+            c = ms & 15u;               /* 0..5 (chmask) */
             r = ms & 0xF0u;
             if (r == 0xC0u) {           /* Program Change: the channel's sound */
                 if (d1 < SB_NSOUND) st->psnd[c] = d1;
@@ -460,7 +461,7 @@ void Fx_SFX_SndBank(unsigned int *ctx)
                 for (i = 0u; i < 8u; ++i) st->acc[i] = 0.0f;
             r = sb_c.snd_part[st->snd[b] < SB_NSOUND ? st->snd[b] : 0u];
             id = sb_c.part_id[r];       /* record | table << 4 */
-            i = st->vch[b] & 3u;        /* its channel */
+            i = st->vch[b] & 7u;        /* its channel */
             w = st->plvl[i] != SB_NONE ? st->plvl[i] : SB_LVL;
             ss_run(&st->v[b], &st->inst[id & 15u], &st->blk[id & 15u],
                    (float)(sb_c.part_lvl[r] * w) * (0.1f / SS_LVL_DIV), 0.0f, st->acc,

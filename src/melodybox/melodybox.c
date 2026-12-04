@@ -90,6 +90,11 @@
  * its tempo and swing; our TEMPO and the footswitch's start / stop aren't
  * used (footswitch off mutes). SongBox drives DrumBox then; with an empty
  * song we lead, as without SongBox.
+ * A MelodyBox before us in the chain leads in the same way (no SongBox clock):
+ * we play its step (its clock word ck in its state, read every call, found in
+ * mb_drums), its Tempo and PLAY;
+ * only the first one drives DrumBox. The second one plays MIDI channels 5-6
+ * (st->choff), a third its own voices.
  *
  * Own voices: with no sound source playing its channel (or an unknown
  * firmware) a track plays on one of MelodyBox's own simple voices (the notebus probe's:
@@ -156,7 +161,7 @@
 #ifdef MB_FULLWHY
 #define MB_MAGIC  0x4D42585Au           /* "MBXZ": the FULL-reason test build's layout */
 #else
-#define MB_MAGIC  0x4D425852u           /* "MBXR"; new value on any state layout change */
+#define MB_MAGIC  0x4D425853u           /* "MBXS"; new value on any state layout change */
 #endif
 #endif
 #define MB_NKNOB  3u                    /* knobs showing items */
@@ -263,7 +268,9 @@ typedef struct {
     uint8_t  grid[MB_NTRK][MB_MAXN];    /* step values per track: 0 rest, 1 hold, 2 + pitch */
     uint32_t play, step, len;           /* playing, step 0.., loop length in steps */
     float    ph;                        /* position in the step, 0..1 */
-    uint32_t fw, bch;                   /* at the step start: zm_fw_ok(), channels a sound source plays (srcch) */
+    uint32_t fw, bch;                   /* at the step start: zm_fw_ok(), channels a sound source plays (srcch >> choff) */
+    uint32_t ck;                        /* our clock word for a follower: MB_SB_SYNC, + PLAY, step, Tempo at a step start */
+    uint32_t choff;                     /* MIDI channel offset: 0 first MelodyBox in the chain, 4 second, 8 later (own voices) */
     uint32_t mnote[MB_NTRK], on[MB_NTRK];   /* per track: MIDI note sent last, a note is on */
     uint32_t psent[MB_NTRK];            /* per track: SOUND sent as Program Change + CC 7 (~0: send) */
     uint32_t vph[MB_NTRK], vinc[MB_NTRK], vgate[MB_NTRK];  /* own voice per track: phase, step per sample, note held */
@@ -299,6 +306,7 @@ typedef struct {
     uint32_t sov[3];                    /* TEMPO, LENGTH, GRID as last saved (= ov[0], ov[3], ov[4]) */
     uint32_t dslot, dt, dwait;          /* DrumBox: slot (MB_NOSLOT none); MB_DB_T, MB_DB_R as last written; calls waited */
     uint32_t sbslot, sbw, sbage;        /* SongBox: slot (MB_NOSLOT none), its last clock word, calls since */
+    uint32_t lead, lst;                 /* the first MelodyBox before us: its slot + 1 (0: we lead), its state address */
     uint8_t  sgrid[MB_NTRK][MB_MAXN];   /* the grids as last saved (a refused edit goes back) */
     uint8_t  vgrid[MB_NTRK][MP_MAXN];   /* the packer's result decoded again */
     MpJob    job;                       /* the packer */
@@ -490,8 +498,8 @@ static uint32_t mb_o3(const volatile MbState *st, uint32_t o, uint32_t max)
 }
 
 /* Send one note event (note 0 = off) of track t: while a sound source
- * plays channel t + 1 (st->bch, taken at the step start) over the MIDI bus
- * on that channel (the held note's note off first, then the new note on),
+ * plays channel t + 1 + st->choff (st->bch, taken at the step start) over the
+ * MIDI bus on that channel (the held note's note off first, then the new note on),
  * else to the track's own voice.
  * st->on[t]: a note is held (the caller's). Out of line: called at note
  * events only, from five places (inlined, each copy cost ~140 B). */
@@ -517,9 +525,9 @@ static void mb_send(volatile MbState *st, uint32_t t, uint32_t note)
      * listening; a poll and the next step start find out) */
     if (!st->bus) return;               /* the own slot is being replaced */
     mo = (MbOut *)&st->out;             /* a plain local pointer: keeps midibus inlined */
-    if (st->on[t]) mb_out_msg(mo, 0x80u | t, st->mnote[t], 64u);
+    if (st->on[t]) mb_out_msg(mo, 0x80u | (t + st->choff), st->mnote[t], 64u);
     if (note) {
-        mb_out_msg(mo, 0x90u | t, note, MB_VEL);
+        mb_out_msg(mo, 0x90u | (t + st->choff), note, MB_VEL);
         st->mnote[t] = note;
     }
 }
@@ -535,8 +543,8 @@ static void mb_pcc(volatile MbState *st, uint32_t t)
     MbOut *mo = (MbOut *)&st->out;      /* a plain local pointer: keeps midibus inlined */
     uint32_t v = st->ov[MB_O_SND + t];
     if (!st->bus || mb_out_room(mo) < 5u) return;
-    mb_out_msg(mo, 0xC0u | t, (v * 205u) >> 12, 0u);        /* v / 20, exact below 1024 */
-    mb_out_msg(mo, 0xB0u | t, 7u, (mb_lvl(v) * 107u) >> 4);
+    mb_out_msg(mo, 0xC0u | (t + st->choff), (v * 205u) >> 12, 0u);        /* v / 20, exact below 1024 */
+    mb_out_msg(mo, 0xB0u | (t + st->choff), 7u, (mb_lvl(v) * 107u) >> 4);
     st->psent[t] = v;
 }
 
@@ -980,17 +988,33 @@ static void mb_dback(const ZmFw *t, uint32_t s)
  * table word: DrumBox's record (its knob as saved) is never written, so a
  * wrong load or a chain change can't change its saved tempo. */
 MB_COLD(mb_drums)
-static void mb_drums(volatile MbState *st, const ZmFw *t, uint32_t me, uint32_t flip)
+static void mb_drums(volatile MbState *st, const ZmFw *t, uint32_t me, uint32_t flip, uint32_t d3)
 {
-    uint32_t s, id, ds = MB_NOSLOT, w, sb = MB_NOSLOT;
+    uint32_t s, id, ds = MB_NOSLOT, w, sb = MB_NOSLOT, mk = 0u, a = 0u;
     volatile uint32_t *tb, *rc;
 #pragma UNROLL(1)
     for (s = 0u; s < t->slots; s++) {
         id = ZM_U32(t->rec + 44u * s + 4u);
+        if (id == MB_ID && s < me) mk |= 1u << s;           /* MelodyBoxes before us */
         if (id == MB_SB_ID && sb == MB_NOSLOT) sb = s;      /* its clock: we follow it while it leads */
         if (id == MB_DB_ID && ds == MB_NOSLOT && s != me) ds = s;
     }
     st->sbslot = sb;
+    /* the first one leads (we follow its clock word ck, its state found as ours
+     * from its area descriptor, magic checked at every read); our rank sets
+     * the MIDI channels: 1-2 first, 5-6 second, later ones own voices */
+    s = _lmbd(1u, _bitr(mk));            /* its slot (32: none) */
+    if (mk) a = MBX_AREA_END(d3 - 12u * me + 12u * s);     /* (its record is a MelodyBox: the descriptor exists) */
+    st->lead = mk ? s + 1u : 0u;
+    st->lst = mk ? (a - FI_TOP - FI_AREA - (uint32_t)sizeof(MbState)) & ~63u : 0u;
+    st->choff = mk ? ((mk & (mk - 1u)) ? 8u : 4u) : 0u;
+    if (mk) {                           /* a follower leaves DrumBox to the leader */
+        if (st->dslot != MB_NOSLOT) {
+            mb_dback(t, st->dslot);
+            st->dslot = MB_NOSLOT;
+        }
+        return;
+    }
     if (sb != MB_NOSLOT && st->sbage < MB_SB_HOLD) {
         mb_dback(t, st->dslot);
         ds = MB_NOSLOT;
@@ -1007,7 +1031,7 @@ static void mb_drums(volatile MbState *st, const ZmFw *t, uint32_t me, uint32_t 
     *tb = w;
 }
 #define MB_EDITED(st) ((st)->pk = 1u, (st)->pwait = MB_PK_WAIT)
-#define MB_DRUMS(go) do { if (dz) mb_drums(st, dz, (uint32_t)ctx[0], (go)); } while (0)
+#define MB_DRUMS(go) do { if (dz) mb_drums(st, dz, (uint32_t)ctx[0], (go), (uint32_t)ctx[3]); } while (0)
 /* a start waits (loaded) while DrumBox's kit isn't ready, up to MB_DB_WAIT calls */
 #define MB_DWAIT (dz && st->sv && st->dslot < dz->slots && ++st->dwait < MB_DB_WAIT \
                   && !(ZM_U32(dz->tab + 44u * st->dslot + 4u * MB_DB_TEMPO) & MB_DB_READY))
@@ -1095,6 +1119,7 @@ void Fx_SFX_MeloBox(unsigned int *ctx)
         st->dslot = MB_NOSLOT;
         st->sbslot = MB_NOSLOT;
         st->sbage = MB_SB_HOLD;
+        st->ck = MB_SB_SYNC;
 #endif
         st->magic1 = MB_MAGIC;
     }
@@ -1186,6 +1211,11 @@ void Fx_SFX_MeloBox(unsigned int *ctx)
         } else if (st->sbage < MB_SB_HOLD) st->sbage++;
         if (st->sbage < MB_SB_HOLD) sbw = st->sbw;
     }
+    /* no SongBox clock: the MelodyBox before us leads (its clock word, every call) */
+    if (own && !sbw && st->lst && st->lead <= zm_fws[fw - 1u].slots
+        && ZM_U32(zm_fws[fw - 1u].rec + 44u * (st->lead - 1u) + 4u) == MB_ID
+        && ((const volatile MbState *)(uintptr_t)st->lst)->magic0 == MB_MAGIC)
+        sbw = ((const volatile MbState *)(uintptr_t)st->lst)->ck;
     n = 16u << st->ov[MB_O_LEN];
 #endif
     MB_PART(3);                         /* (probe: DrumBox, SongBox's clock) */
@@ -1574,6 +1604,7 @@ void Fx_SFX_MeloBox(unsigned int *ctx)
         }
         if (stop) {                     /* footswitch off (SongBox stopped): stop */
             st->play = 0u;
+            st->ck = MB_SB_SYNC;
             MB_DRUMS(0u);               /* DrumBox stops too (as both Len on Skip) */
             if (st->mode == MB_INFO) {
                 st->posts = ZM_POSTS;
@@ -1588,7 +1619,10 @@ void Fx_SFX_MeloBox(unsigned int *ctx)
         }
         if (st->play && start) {        /* step start: the tracks a sound source plays */
             st->fw = x = fw;            /* (the cached OS check) */
-            st->bch = x && own ? st->srcch : 0u;
+            st->bch = x && own ? st->srcch >> st->choff : 0u;
+            x = st->step << st->ov[MB_O_GRID];      /* the clock word: our step in 16ths */
+            st->ck = MB_SB_SYNC | MB_SB_PLAY | (x & 15u) << MB_SB_SSH | (x >> 4 & 127u) << MB_SB_BSH
+                     | st->ov[MB_O_TEMPO] << MB_SB_TSH;
 #pragma UNROLL(1)
             for (t = 0u; t < MB_NTRK; t++)
                 if (st->bch >> t & 1u) {

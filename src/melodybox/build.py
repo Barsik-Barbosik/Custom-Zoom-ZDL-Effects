@@ -206,6 +206,14 @@ def build(out_zdl: Path, selftest: str = "", probe: bool = False, fullwhy: bool 
         knob_positions=[(i + 2, x, y) for i, (x, y) in enumerate(KNOB_SLOTS)],
         knob_bitmap=(1, 1, 11, bytes(11)),
         overlap_zero_tail=True,
+        init_call_loop=True,            # linker size options, as SongBox
+        drop_ti_abs_symbols=True,
+        dynamic_entries=17,
+        rela_const_base=True,
+        anon_edit_syms=True,
+        rela_text_base=True,
+        drop_empty_shdrs=True,
+        anon_abi_syms=True,
         dsp_cost=3.0,                                  # estimate: two own voices (8 samples each, saw + low-pass); not measured
         **link_common(),
     ))
