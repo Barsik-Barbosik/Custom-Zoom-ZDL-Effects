@@ -43,7 +43,7 @@
 #define MP_NOTE      2u                 /* a note = MP_NOTE + pitch */
 #define MP_KEY_BITS  4u
 #define MP_NTOK      34u                /* 3-bit tokens per storage effect (parts 1..) */
-#define MP_SND_BITS  9u                 /* a track's sound value in part 0 (sound * 20 + level) */
+#define MP_SND_BITS  9u                 /* a track's sound code + volume in part 0 (melodybox.c: MB_SND_X) */
 #define MP_OWN_START (MP_KEY_BITS + 2u * MP_SND_BITS)  /* 22: part 0's first token bit */
 #define MP_OWN_TOK   15u                /* tokens in part 0 (MelodyBox's knobs 4-9) */
 #define MP_OWN_END   (MP_OWN_START + 3u * MP_OWN_TOK)  /* 67: part 0's end bit */

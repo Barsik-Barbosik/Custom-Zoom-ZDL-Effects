@@ -22,6 +22,8 @@ the pedal is replugged, so we report it instead of hanging.
     python -B tools/g1on_sysex.py status                          # status value (50 + 16)
     python -B tools/g1on_sysex.py tuner on|off                    # UNTESTED: tuner by MIDI CC 74
     python -B tools/g1on_sysex.py sendpatch FILE.syx --yes        # UNTESTED: whole patch to the edit buffer (28)
+    python -B tools/g1on_sysex.py name "MYPATCH"                  # UNTESTED: rename the current patch (50 + 31 05), not saved
+    python -B tools/g1on_sysex.py level N                         # UNTESTED: patch level (50 + 31 06 00), not saved
 
 STATUS (G1Xon fw 1.21, B1Xon fw 1.30): list, usage, delete, upload, flashread,
 patch, stored, knob, program, current, settings, patchinfo and status work.
@@ -29,7 +31,9 @@ patch, stored, knob, program, current, settings, patchinfo and status work.
 (use flashread). Each run ends with PC mode off (53) unless --stay-pcmode is given.
 
 UNTESTED (never run on our pedals; taken from SysExTones/g1on, a 2017 tool for
-the original G1on 0x63, fw 1.21): tuner, sendpatch.
+the original G1on 0x63, fw 1.21): tuner, sendpatch. Also UNTESTED, from Ziddle's
+protocol.txt (ziddle-1795513829, rows classic-name-g1 / classic-level-g1, qualified
+for g1on-1.21, edit-buffer handlers; our OS handler not read): name, level.
 
 Every exchange is logged as hex to tools/probe_logs/.
 """
@@ -510,6 +514,10 @@ def main() -> None:
     sub.add_parser("status", help="status value, read-only (request 16)")
     tn = sub.add_parser("tuner", help="UNTESTED: tuner on / off (MIDI CC 74)")
     tn.add_argument("state", choices=("on", "off"))
+    nm = sub.add_parser("name", help="UNTESTED: rename the current patch, not saved (31 05)")
+    nm.add_argument("text", help="up to 10 characters (A-Z a-z 0-9 space), padded with spaces")
+    lv = sub.add_parser("level", help="UNTESTED: patch level of the current patch, not saved (31 06 00)")
+    lv.add_argument("value", type=int, help="0..16383 (the stock range is not confirmed; see `patch`)")
     sp = sub.add_parser("sendpatch", help="UNTESTED: send a whole patch to the edit buffer (28), not saved")
     sp.add_argument("file", type=Path, help="a `patch -o` / `stored -o` dump or 128 packed bytes")
     sp.add_argument("--yes", action="store_true",
@@ -527,7 +535,7 @@ def main() -> None:
     try:
         pedal.identify()
         if args.action in ("patch", "stored", "knob", "program", "current", "settings", "patchinfo", "status",
-                           "tuner", "sendpatch"):
+                           "tuner", "sendpatch", "name", "level"):
             args.stay_pcmode = True     # 53 would reload the patch (see `patch`)
         else:
             pedal.pcmode(True)
@@ -655,13 +663,34 @@ def main() -> None:
                 # request before "on" and after "off" ("needed for some reason").
                 # Ziddle's capture decoder also reads CC 74 >= 64 as tuner on. The
                 # identity before "on" is the one main() just sent. Handler not yet
-                # read in the OS disassembly.
+                # read in the OS disassembly. Ziddle protocol.txt (classic-tuner)
+                # lists the on value as 0x41, not 0x40 (both are >= 64); if 0x40
+                # does nothing on the pedal, try 0x41.
                 value = 0x40 if args.state == "on" else 0x00
                 pedal.outport.send(mido.Message("control_change", channel=0, control=74, value=value))
                 pedal._log(">> CC", [0xB0, 74, value])
                 if args.state == "off":
                     pedal.identify(tries=1)
                 print(f"OK   tuner {args.state} (CC 74 = {value}, sent; UNTESTED)")
+            elif args.action == "name":
+                # UNTESTED. Ziddle protocol.txt classic-name-g1 (g1on-1.21, buffer-edit):
+                # 31 05 {position 0..9} {character u7} 00, one frame per character,
+                # editor mode first (50), like `knob`. No reply; read back with `patch`.
+                text = args.text
+                if len(text) > 10 or not all(c.isascii() and (c.isalnum() or c == " ") for c in text):
+                    sys.exit("name: up to 10 characters, A-Z a-z 0-9 or space")
+                pedal.cmd(0x50)
+                for pos, ch in enumerate(text.ljust(10)):
+                    pedal.cmd(0x31, 0x05, pos, ord(ch), 0x00)
+                print(f"OK   name {text.ljust(10)!r} (sent; UNTESTED)")
+            elif args.action == "level":
+                # UNTESTED. Ziddle protocol.txt classic-level-g1 (g1on-1.21, buffer-edit):
+                # 31 06 00 {level u7le 2}. Editor mode first (50). No reply.
+                if not 0 <= args.value < 1 << 14:
+                    sys.exit("level: 0..16383")
+                pedal.cmd(0x50)
+                pedal.cmd(0x31, 0x06, 0x00, args.value & 0x7F, args.value >> 7)
+                print(f"OK   level {args.value} (sent; UNTESTED)")
             elif args.action == "sendpatch":
                 # UNTESTED on our pedals. From SysExTones/g1on send.patch.py (original
                 # G1on 0x63, fw 1.21): 28 + the 128 packed patch bytes, the same

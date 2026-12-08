@@ -7,8 +7,9 @@ Knob 1 = mode: MENU (0), TRK1 (1, default), TRK2 (2) or INFO (3). A track: knobs
 1-3 show items off .. off + 2 of "" (empty), steps 1..n, "END" (step name =
 2 digits + value: "01___" rest, "01Hld" hold, "01_C2", "01C#2"); knob 2 =
 the value of its step (0 rest, 1 hold, 2..38 = C2..C5), knob 3 = scroll
-offset. MENU: knob 2 = option TEMPO / LENGTH / GRID / SOUND1 / SOUND2, knob
-3 = its value (SOUND1 / 2: sound * 20 + level, "EP:70"), the names spell
+offset. MENU: knob 2 = option TEMPO / SOUND1 / VOL1 / SOUND2 / VOL2 / LENGTH /
+GRID / CLEAR, knob 3 = its value (SOUND1 / 2: None or a sound, VOL1 / 2: 8
+volume steps shown 13 .. 100), the names spell
 the question. Knob maxes change at run time. Knobs
 4-9 = locked storage (the patch field widths 8, 8, 8, 8, 27, 8; names
 and texts "Data"). See melodybox.c.
@@ -199,7 +200,7 @@ def build(out_zdl: Path, selftest: str = "", probe: bool = False, fullwhy: bool 
         params=params_from_manifest(params),
         obj_path=obj,
         output_path=out_zdl,
-        fxid_version=b"1.10",
+        fxid_version=b"1.11",
         flags_byte=1,
         screen_image=make_screen(),
         # no firmware knobs on the picture: own blank 1x1 knob graphic (11 frames)
@@ -214,7 +215,7 @@ def build(out_zdl: Path, selftest: str = "", probe: bool = False, fullwhy: bool 
         rela_text_base=True,
         drop_empty_shdrs=True,
         anon_abi_syms=True,
-        dsp_cost=3.0,                                  # estimate: two own voices (8 samples each, saw + low-pass); not measured
+        dsp_cost=25.0,                                 # measured: ~12 % of a call (chain meter), ~2.1 per 1 % of the 210 budget
         **link_common(),
     ))
     obj.unlink(missing_ok=True)

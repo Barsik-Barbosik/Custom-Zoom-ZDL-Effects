@@ -37,7 +37,7 @@
  * Change (sound) + CC 7 (level) at a change and again after every look.
  * Without one a part plays on SongBox's own simple voices (a sawtooth
  * through a one-pole low-pass, as MelodyBox's; only the level is used,
- * names "Sw"). Bass / Keys show the sound source's names (its fxinfo
+ * names "Saw"). Bass / Keys show the sound source's names (its fxinfo
  * sound list). Played while the footswitch is on (in a loop), added to
  * the guitar. The 16ths swing like the DrumBox beat of the pattern.
  *
@@ -174,7 +174,7 @@
 ZM_EXPAND_PRAGMA(CODE_SECTION(SS_AUDIO_FUNC, ".audio"))
 ZM_EXPAND_PRAGMA(FUNC_INTERRUPT_THRESHOLD(SS_AUDIO_FUNC, 1))
 
-#define SS_MAGIC     0x53535631u       /* "SSV1"; bump on a state layout change */
+#define SS_MAGIC     0x53535632u       /* "SSV2"; bump on a state layout change */
 /* Patch change (a gap between audio calls, as DrumBox's DB_AWAY_CYC): the
  * song starts again at bar 1 after SS_AWAY_HOLD calls of silence, which also
  * gives DrumBox time for its cache check (else beat 1 would be dropped). */
@@ -197,8 +197,8 @@ ZM_EXPAND_PRAGMA(FUNC_INTERRUPT_THRESHOLD(SS_AUDIO_FUNC, 1))
 /* Pedal tempo (ss_pedal_bpm): the G1on family's global BPM int (settings
  * menu, rhythm, looper) */
 #define SS_G1_BPM   0x1181BB2Cu
-#define SS_K_BASS   7u                  /* Bass, Keys: part * SS_LEVELS + level (sets.py) */
-#define SS_K_KEYS   8u                  /* level 0..19, shown x 5 (00..95), gain x 0.1 (50 = x1) */
+#define SS_K_BASS   7u                  /* Bass, Keys: 9 bits = sound code | volume << 6 (sound code 0 = None, 1.. = the list's */
+#define SS_K_KEYS   8u                  /* sounds; volume 3 bits, or with a list of more than 63 sounds code 7 bits, volume 2) */
 #define SS_POLL_CALLS 4096u             /* calls (~0.74 s) between slot / Floppy polls (a power of 2) */
 #define SS_CLR_SEC  5513u               /* audio calls per second (44100 / 8) */
 #define SS_CLR_CALLS (5u * SS_CLR_SEC)  /* Clear: "YES 5" .. "YES 1", then cleared */
@@ -213,9 +213,10 @@ typedef struct {
     uint32_t ip;                        /* phase (2^32 = a cycle) */
 } SsVoice;
 #define SS_BLK      8u                  /* samples per call */
-#define SS_LEVELS   20u                 /* Bass / Keys value = sound * SS_LEVELS + level */
-#define SS_NSND     25u                 /* sounds used of a sound list (build.py NSND; values up to 499 = 9 bits) */
-typedef char ss_nsnd_fits[SS_NSND * SS_LEVELS <= 512u ? 1 : -1];   /* Bass / Keys: 9-bit stream fields */
+#define SS_NSND     127u                /* sounds of a sound list kept: the 7-bit code field's largest value (0 = None) */
+/* Bass / Keys in RAM: the sound code (sv[4], sv[5]: 0 = None, 1.. = the list's sounds) and the volume step u
+ * (sv[6], sv[7]: 0..7 = shown 13 25 38 50 63 75 88 100), on the 20 scale 2 5 7 10 12 14 17 19 */
+#define SS_LV20(u) ((((u) + 1u) * 19u + 4u) >> 3)
 #define SS_V_ATT    0.25f               /* own voices: attack, env += (tgt - env) SS_V_ATT per call */
 #define SS_V_FALL   0.9998f             /* held note: tgt *= SS_V_FALL per call (~0.9 s) */
 #define SS_V_REL    0.97f               /* note off: env *= SS_V_REL per call (~6 ms) */
@@ -225,24 +226,26 @@ typedef char ss_nsnd_fits[SS_NSND * SS_LEVELS <= 512u ? 1 : -1];   /* Bass / Key
 #define SS_LOOK     256u                /* calls between info block looks (fxinfo FI_LOOK), a power of 2 */
 #define SS_PUB      64u                 /* calls between own info block publishes (<= fxinfo FI_PUB) */
 #define SS_NSLOT    6u                  /* slots looked at */
-#define SS_INSTR_NAMES_INIT "Sw"        /* Bass / Keys without a sound list: the own voice */
+#define SS_INSTR_NAMES_INIT "Saw\0" "None"   /* Bass / Keys without a sound list: the own voice; None */
 #define SS_CH_END   0u                  /* Chord knob: END, 1..24 = chord + 1, Drums, Rest (last) */
 #define SS_CH_DRUMS 25u
 #define SS_CH_REST  26u
 #define SS_B_END    25u                 /* END bar in cand / bars (never packed); SP_DRUMS 26 */
 
-#define SS_NOPT     10u                 /* MENU options (0..CH/BAR: values in ms[]): */
-/* shown in the order TEMPO, BASS, KEYS, RHY1..3, OCTAVE, CH/BAR, TRIM, CLEAR:
- * Chord value v < 8 -> option nibble v of SS_OPT_BY_V, option o < 8 -> value
- * nibble o of SS_V_BY_OPT (SS_S_WORD's option names are in that order) */
-#define SS_OPT_BY_V 0x10432765u
-#define SS_V_BY_OPT 0x21054376u
+#define SS_NOPT     12u                 /* MENU options (0..CH/BAR: values in ms[]): */
+/* shown in the order TEMPO, BASS, BVOL, KEYS, KVOL, RHY1..3, OCTAVE, CH/BAR, TRIM,
+ * CLEAR (SS_S_WORD's option names are in that order = the Chord knob's value v):
+ * Chord value v < 8 -> option nibble v of SS_OPT_BY_V, v 8, 9 -> option v - 8,
+ * else v; option o < 8 -> value nibble o of SS_V_BY_OPT, o 8, 9 -> 2 * o - 14,
+ * else o */
+#define SS_OPT_BY_V 0x43297865u
+#define SS_V_BY_OPT 0x31076598u
 #define SS_OPT_OCT  0u                  /* "Octave": the chords -1 / 0 / +1 octave (saved) */
 #define SS_OPT_CPB  1u                  /* "Chord per bar": 1 / 2 / 4, a song bar 16 / 8 / 4 steps (saved) */
-#define SS_OPT_SET  2u                  /* 2..7: Rhy1..3, Tempo, Bass, Keys = storage knobs 4-9 */
+#define SS_OPT_SET  2u                  /* 2..9: Rhy1..3, Tempo, Bass, Keys (sound codes), Bass, Keys volume = sv[o - 2] */
 #define SS_NSET     6u
-#define SS_OPT_TRIM 8u                  /* "Trim": Rhythm NO / YES removes the first END and after */
-#define SS_OPT_CLEAR 9u                 /* "Clear": NO / YES empties the song */
+#define SS_OPT_TRIM 10u                 /* "Trim": Rhythm NO / YES removes the first END and after */
+#define SS_OPT_CLEAR 11u                /* "Clear": NO / YES empties the song */
 #define SS_SCOL     5u                  /* storage knobs 4-9: patch columns 5..10 */
 #define SS_LLOOK    64u                 /* calls between lock looks (~12 ms) */
 #define SS_OWN_U    (1u << 18)          /* knob 8: Rhy2 / Rhy3 in knobs 5 / 6 (a bar uses one) */
@@ -261,7 +264,7 @@ typedef char ss_nsnd_fits[SS_NSND * SS_LEVELS <= 512u ? 1 : -1];   /* Bass / Key
  *   MENU), the fixed knob texts and STATUS's texts.
  * - SS_S_CHORD: chord names by bar code >> 1: roots 0..11, Rest 12,
  *   Drums 13.
- * - SS_S_INSTR: "Sw" (Bass / Keys without a sound list). */
+ * - SS_S_INSTR: "Saw" (Bass / Keys without a sound list). */
 #define SS_S_KNOB   0u
 #define SS_S_WORD   (3u * (SS_NOPT + 1u))  /* string counts (ss_str), not bytes */
 #define SS_S_CHORD  (SS_S_WORD + SS_NWORDS)
@@ -276,29 +279,31 @@ typedef char ss_nsnd_fits[SS_NSND * SS_LEVELS <= 512u ? 1 : -1];   /* Bass / Key
     "Song\0"   "tempo\0"  "is:\0" \
     "Bass\0"   "sound\0"  "is:\0" \
     "Keys\0"   "sound\0"  "is:\0" \
-    "Trim\0"   "after\0"  "END?\0" \
+    "Bass\0"   "level\0"  "is:\0" \
+    "Keys\0"   "level\0"  "is:\0" \
+    "Trim\0"  "after\0"  "END?\0" \
     "Clear\0"  "the\0"    "song?\0"
 
 /* Knob texts (SS_S_WORD + SS_W_*) */
-#define SS_W_MENU   10u
-#define SS_W_DASH3  11u
-#define SS_W_END    12u
-#define SS_W_FULL   13u                 /* "FULL!", "Flop?", "Err": the third word of "Can't" "save:" (SS_W_FULL - 1 + unsv) */
-#define SS_W_OPTV   16u                 /* 3 values each for OCTAVE, CH/BAR */
-#define SS_W_NO     22u
-#define SS_W_YES    23u
-#define SS_W_PACK   24u
-#define SS_W_DONE   25u
-#define SS_W_INFO   26u
-#define SS_W_FREE   27u                 /* "Free:" (the Floppies' bits left) */
-#define SS_W_USED   28u                 /* "Used:" (the song's bits) */
-#define SS_W_PEDAL  29u                 /* Tempo 0 */
-#define SS_W_CANT   30u                 /* "Can't" "save:" (an unsaved song: the knob names blink) */
-#define SS_W_BAR    32u                 /* "B:" (STATUS: the playing bar) */
-#define SS_W_NONE   33u                 /* "" (STATUS: a number only) */
-#define SS_NWORDS   34u
+#define SS_W_MENU   (SS_NOPT + 0u)
+#define SS_W_DASH3  (SS_NOPT + 1u)
+#define SS_W_END    (SS_NOPT + 2u)
+#define SS_W_FULL   (SS_NOPT + 3u)      /* "FULL!", "Flop?", "Err": the third word of "Can't" "save:" (SS_W_FULL - 1 + unsv) */
+#define SS_W_OPTV   (SS_NOPT + 6u)      /* 3 values each for OCTAVE, CH/BAR */
+#define SS_W_NO     (SS_NOPT + 12u)
+#define SS_W_YES    (SS_NOPT + 13u)
+#define SS_W_PACK   (SS_NOPT + 14u)
+#define SS_W_DONE   (SS_NOPT + 15u)
+#define SS_W_INFO   (SS_NOPT + 16u)
+#define SS_W_FREE   (SS_NOPT + 17u)     /* "Free:" (the Floppies' bits left) */
+#define SS_W_USED   (SS_NOPT + 18u)     /* "Used:" (the song's bits) */
+#define SS_W_PEDAL  (SS_NOPT + 19u)     /* Tempo 0 */
+#define SS_W_CANT   (SS_NOPT + 20u)     /* "Can't" "save:" (an unsaved song: the knob names blink) */
+#define SS_W_BAR    (SS_NOPT + 22u)     /* "B:" (STATUS: the playing bar) */
+#define SS_W_NONE   (SS_NOPT + 23u)     /* "" (STATUS: a number only) */
+#define SS_NWORDS   (SS_NOPT + 24u)
 #define SS_WORDS_INIT \
-    "TEMPO\0" "BASS\0" "KEYS\0" "RHY1\0" "RHY2\0" "RHY3\0" "OCTAVE\0" "CH/BAR\0" "TRIM\0" "CLEAR\0" \
+    "TEMPO\0" "BASS\0" "B.VOL\0" "KEYS\0" "K.VOL\0" "RHY1\0" "RHY2\0" "RHY3\0" "OCTAVE\0" "CH/BAR\0" "TRIM\0" "CLEAR\0" \
     "MENU \0" /* space: room for a 6-character option beside it (MS) */ \
     "---\0" "END\0" "FULL!\0" "Flop?\0" "Err\0" \
     "-1\0" "0\0" "+1\0" \
@@ -333,7 +338,7 @@ typedef struct {
 static const SsConst ss_c = {
     SS_PAT_NAMES_INIT,
     SS_SWING_INIT, SS_BASS_OFS_INIT, SS_KEY_OFS_INIT, SS_PAT_INIT, SS_PAT_NOTES_INIT, SS_DB_STYLE_INIT, SS_BDELTA_INIT, SS_BAR2_INIT,
-    { 2u, 2u, SS_NPAT, SS_NPAT, SS_NPAT, SS_TEMPO_MAX, 0u, 0u, 1u, 1u },
+    { 2u, 2u, SS_NPAT, SS_NPAT, SS_NPAT, SS_TEMPO_MAX, 0u, 0u, 7u, 7u, 1u, 1u },
     SS_STRS_INIT
 };
 /* The own info block's record (fxinfo.h): a storage user. */
@@ -361,25 +366,21 @@ static const uint32_t ss_info[1] = { FI_ITEM(FI_USER, 0u, 0u) };
 
 
 typedef struct {
+    uint32_t opt, sel, stat, cn, pn, n, spn, packing;   /* (the most used fields first: short offsets) */
+    uint32_t lreq, vreq, ereq, jreq, unsv, clr, used, sum;
     ZmStream zm;
     uint32_t magic;
-    const SsConst *k;                   /* &ss_c (SS_K), set every call */
+    const SsConst *k;                 /* &ss_c (SS_K), set every call */
     uint32_t pad;                       /* keeps the later fields' 8-byte pairs (LDDW / STDW) */
     uint32_t last[9];                   /* knob values as last seen */
-    uint32_t sel, stat;                 /* Bar knob: 0 MENU, 1..128 bars, then STATUS; sel is STATUS */
-    uint32_t opt;                       /* MENU option (Chord knob on MENU) */
-    uint32_t n, cn, pn;                 /* committed / candidate bar count; played + saved (first END) */
-    uint32_t used, key;                 /* bits of the committed stream, its key */
+    uint32_t key;                       /* the committed stream's key */
     uint32_t parts, cap, need;          /* Floppies used (>= 1), their bits; song needs a missing one */
-    uint32_t sum, csum;                 /* checksums of bars / cand */
-    uint32_t packing;                   /* SS_PK_* */
-    uint32_t sreq, spn, sparts, spre;   /* start the packer on spsrc[0..spn), for sparts Floppies */
+    uint32_t csum;                      /* checksums of bars (sum) / cand */
+    uint32_t sreq, sparts, spre;        /* start the packer on spsrc[0..spn), for sparts Floppies */
     const uint8_t *spsrc;
-    uint32_t lreq, vreq;                /* unpack: Floppy load, verify a pack */
-    uint32_t ereq, jreq;                /* pack the edited cand, field jump */
-    uint32_t unsv, upatch;              /* the song in RAM isn't saved: 1 too big, 2 storage missing,
+    uint32_t upatch;                    /* the song in RAM isn't saved (unsv): 1 too big, 2 storage missing,
                                          * 3 never verified (knob names blink); the patch then */
-    uint32_t clr, clrd;                 /* Clear countdown (calls left); key of the MENU value shown */
+    uint32_t clrd;                      /* key of the MENU value shown (clr: Clear countdown, calls left) */
     uint32_t cdone;                     /* CLEAR / TRIM finished: value shows DONE until touched */
     uint32_t blink;                     /* STATUS names: 0 free, 1 used */
     uint32_t nkey, ntick;               /* what the knob names show (last written); (unused) */
@@ -399,7 +400,7 @@ typedef struct {
     float swing, slen;                  /* the drum bar's swing; this 16th's length (1 +- swing) */
     uint32_t swm;                       /* swing step bit: a step with step & swm lasts 1 - swing */
     uint32_t rseed, pass;               /* Randm: TSCL at the playback's start; passes through the song */
-    uint32_t psent[2];                  /* Keys / Bass: sound | level << 8 as last sent (~0: send) */
+    uint32_t psent[2];                  /* Keys / Bass: the value as last sent (~0: send) */
     float pg[2];                        /* Keys / Bass: own voices' gains (0: skipped) */
     uint32_t tick, pfull, pscan, sec;   /* calls; this call polls the Floppies, scans the slots; ss_second's last scan */
     /* (every call's fields together, before the voices: fewer cache lines) */
@@ -417,7 +418,7 @@ typedef struct {
     uint32_t lk, lslot, lwait, lok;     /* lock: calls to the next look, slot, looks waited, shadow valid */
     uint32_t sh[SS_NSET], pend[SS_NSET];    /* lock: shadow (storage knobs' record values), values at the last look */
     uint32_t ocol[SS_NSET];             /* knobs 4-9's fields as last read / written (ss_own_dirty) */
-    uint32_t sv[SS_NSET];               /* settings Rhy1..3, Tempo, Bass, Keys */
+    uint32_t sv[SS_NSET + 2u];          /* settings Rhy1..3, Tempo, Bass, Keys (sound codes), Bass, Keys volume step 0..7 */
     uint32_t ow[SS_NSET];               /* knobs 4-9's fields: the load's (ss_own_get), to write (ss_own_put) */
     uint32_t sopt, lparts, ln0;         /* the pack's layout (1: SS_OWN_U); the load's parts, part 0 tokens */
     SsVoice vk[4];                      /* keys 0..2, bass SS_VB */
@@ -427,8 +428,7 @@ typedef struct {
     uint32_t pnote[4], mnote[4];        /* per voice: note prepared (ss_trigger); held on the bus (0x80 | note) */
     uint32_t fihb[SS_NSLOT], fiok;      /* info blocks: heartbeats at the last look; bit s: valid then */
     uint32_t ssl;                       /* our sound source's slot at its last look (ss_slist) */
-    uint32_t src;                       /* sounds in our sound source's list (0: none, "Sw") */
-    uint32_t snm[SS_NSND];              /* its entries: kind, then up to 3 name characters */
+    uint32_t src;                       /* sounds in our sound source's list (0: none, "Saw") */
     uint32_t w[SP_NWORDS];
     uint8_t bars[SP_MAX_BARS], cand[SP_MAX_BARS];
     uint8_t tmp[SP_MAX_BARS], trh[SP_MAX_BARS];
@@ -442,6 +442,8 @@ typedef struct {
     CpMeter cpp[8];                     /* load probe: the call's parts (SS_PART) */
     uint32_t cpq;                       /* TSCL at the last part's end */
 #endif
+    uint32_t wide;                      /* the list has more than 63 sounds: Bass / Keys fields 7 bits code + 2 volume, else 6 + 3 */
+    uint8_t snm[3u * SS_NSND];          /* the list's names, 3 name characters per sound (NUL padded; the kind byte is dropped) */
     uint32_t tail;                      /* SS_MAGIC again, the state's last word: another
                                          * effect's (smaller) state at the arena's end
                                          * overwrites it first */
@@ -650,17 +652,32 @@ static void ss_bcpy(uint8_t *d, const uint8_t *s, uint32_t n)
     for (i = 0u; i < n; ++i) d[i] = s[i];
 }
 
-/* The settings from the load's knob fields ow (ss_own_get). */
+/* Keys (j 0) / Bass (j 1): sound code | volume step << 7, to see a change. */
+SS_COLD(ss_bkv)
+static uint32_t ss_bkv(const SsState *st, uint32_t j)
+{
+    return st->sv[5u - j] | st->sv[7u - j] << 7;
+}
+
+/* The settings from the load's knob fields ow (ss_own_get). Bass / Keys
+ * (sv[4..7]) from the two 9-bit values in knob 8, split by the sound list's
+ * size (wide): sound code 6 bits + volume 3 (the menu's steps 0..7), or
+ * 7 + 2 (stored 0 1 2 3 = steps 1 3 5 7). Again when wide changes (the list
+ * is seen after the load). */
 SS_COLD(ss_set_load)
 static void ss_set_load(SsState *st)
 {
-    uint32_t k8 = st->ow[4];
+    uint32_t k8 = st->ow[4], w = st->wide, m = 63u + 64u * w, a = k8 & 511u, b = k8 >> 9 & 511u;
     st->sv[0] = st->ow[0];
     st->sv[1] = k8 & SS_OWN_U ? st->ow[1] : SS_RHY2_DEF;
     st->sv[2] = k8 & SS_OWN_U ? st->ow[2] : SS_RHY3_DEF;
     st->sv[3] = st->ow[3];
-    st->sv[4] = k8 & 511u;
-    st->sv[5] = k8 >> 9 & 511u;
+    st->sv[4] = a & m;
+    st->sv[5] = b & m;
+    a >>= 6u + w;
+    b >>= 6u + w;
+    st->sv[6] = w ? 2u * a + 1u : a;
+    st->sv[7] = w ? 2u * b + 1u : b;
 }
 
 /* Pack cand. */
@@ -777,7 +794,9 @@ static void ss_own_put(SsState *st)
     st->ow[1] = u ? st->sv[1] : w0 >> 16 & 255u;
     st->ow[2] = u ? st->sv[2] : w0 >> 24;
     st->ow[3] = st->sv[3];
-    st->ow[4] = st->sv[4] | st->sv[5] << 9 | (u ? SS_OWN_U : 0u) | (w0 & 255u) << SS_OWN_SH;
+    st->ow[4] = (st->sv[4] | (st->sv[6] >> st->wide) << (6u + st->wide))
+                | (st->sv[5] | (st->sv[7] >> st->wide) << (6u + st->wide)) << 9
+                | (u ? SS_OWN_U : 0u) | (w0 & 255u) << SS_OWN_SH;
     st->ow[5] = w0 >> 8 & 255u;
     if (t && s < t->slots) {
         volatile uint32_t *r = (volatile uint32_t *)(uintptr_t)(t->tab + 44u * s + 4u * SS_SCOL);
@@ -877,13 +896,13 @@ static void ss_unpack_job(SsState *st)
 }
 
 /* The Rhythm knob's max: on bars 2 (Rhy1..3), on MENU the option's
- * (Rhy1..3 the patterns, Tempo, Bass / Keys the sound list's sounds x 20
- * levels (none: the level), TRIM / CLEAR 1, else 2). */
+ * (Rhy1..3 the patterns, Tempo, Bass / Keys None + the sound list's sounds
+ * (none: the own voice), BVOL / KVOL 3, TRIM / CLEAR 1, else 2). */
 SS_COLD(ss_vmax)
 static uint32_t ss_vmax(const SsState *st)
 {
     uint32_t m = st->k->omax[st->opt];
-    return st->sel != 0u ? 2u : m ? m : (st->src ? st->src : 1u) * SS_LEVELS - 1u;
+    return st->sel != 0u ? 2u : m ? m : st->src ? st->src : 63u + 64u * st->wide;  /* no list (loading): the stored field's range, not clamped */
 }
 
 SS_COLD(ss_edit)
@@ -927,7 +946,7 @@ static void ss_edit(SsState *st, unsigned int *ctx)
     if (v != st->last[SS_K_CHORD]) {
         st->last[SS_K_CHORD] = v;
         if (sel == 0u) {                                /* MENU: pick an option */
-            st->opt = v < SS_OPT_TRIM ? SS_OPT_BY_V >> 4u * v & 15u : v < SS_NOPT ? v : SS_NOPT - 1u;
+            st->opt = v >= SS_OPT_TRIM ? (v < SS_NOPT ? v : SS_NOPT - 1u) : v < 8u ? SS_OPT_BY_V >> 4u * v & 15u : v - 8u;
             st->clr = 0u;
             st->cdone = 0u;
             st->last[SS_K_RHYTHM] = 0u;
@@ -954,7 +973,7 @@ static void ss_edit(SsState *st, unsigned int *ctx)
     t = zm_s_fw(&st->zm);
     v = t && st->zm.slot < t->slots ? ZM_U32(t->tab + 44u * st->zm.slot + 4u * (2u + SS_K_RHYTHM))
         : zm_knob(params[5u + SS_K_RHYTHM], 150u);
-    f = sel == 0u && st->opt - SS_OPT_SET < SS_NSET;   /* a setting (knobs 4-9) */
+    f = sel == 0u && st->opt >= SS_OPT_SET && st->opt < SS_OPT_TRIM;   /* a setting (knobs 4-9, a volume) */
     b = f ? ss_vmax(st) : 2u;          /* (a setting: before its max is in the descriptor) */
     if (v > b) v = b;
     if (v != st->last[SS_K_RHYTHM]) {
@@ -965,11 +984,9 @@ static void ss_edit(SsState *st, unsigned int *ctx)
         st->last[SS_K_RHYTHM] = v;
         st->cdone = 0u;
         if (sel == 0u) {                                /* MENU option value */
-            if (f) {                                    /* Rhy1..Keys: in memory, saved as an edit */
-                st->sv[st->opt - SS_OPT_SET] = v;       /* (knobs 4-9 packed again) */
-                st->ereq = 1u;
-            } else if (st->opt < SS_OPT_SET) {          /* OCTAVE, CH/BAR: saved with the song, */
-                st->ms[st->opt] = v;                    /* pack it again */
+            if (st->opt < SS_OPT_TRIM) {                /* Rhy1..KVOL: in memory, saved as an edit (knobs 4-9 */
+                if (st->opt < SS_OPT_SET) st->ms[st->opt] = v;  /* packed again); OCTAVE, CH/BAR: saved with the song */
+                else st->sv[st->opt - SS_OPT_SET] = v;
                 st->ereq = 1u;
             } else {                                    /* TRIM, CLEAR: YES starts the countdown, NO stops it */
                 if (v == 0u) st->clr = 0u;
@@ -1219,17 +1236,21 @@ static void ss_note(SsState *st, uint32_t j, uint32_t note)
     }
 }
 
-/* Keys (j 0, channel 4) / Bass (j 1, channel 3): sound ki as Program
- * Change, level bi as CC 7 ((level * 107) >> 4: 19 -> 127), while our
- * sound source plays the channel. */
+/* Keys (j 0, channel 4) / Bass (j 1, channel 3): the raw value v (kept to
+ * see a change): sound code - 1 as Program Change, the volume's level as
+ * CC 7 ((level * 107) >> 4: 19 -> 127; None: 0), while our sound source
+ * plays the channel. */
 SS_COLD(ss_pcc)
-static void ss_pcc(SsState *st, uint32_t j, uint32_t ki, uint32_t bi)
+static void ss_pcc(SsState *st, uint32_t j, uint32_t v)
 {
-    uint32_t c = j ? 0u : 1u;
+    uint32_t c = j ? 0u : 1u, ki = v & 127u, bi = v >> 7;
+    bi = ki ? SS_LV20(bi) : 0u;
+    ki = ki ? ki - 1u : 0u;
+    st->pg[j] = (float)bi * (0.1f * SS_V_GAIN);         /* the own voices' gain */
     if (!(st->bus && (st->bch >> c & 1u)) || mb_out_room(&st->out) < 5u) return;
     mb_out_msg(&st->out, (0xC0u + SS_CH0) | c, ki, 0u);
     mb_out_msg(&st->out, (0xB0u + SS_CH0) | c, 7u, (bi * 107u) >> 4);
-    st->psent[j] = ki | bi << 8;
+    st->psent[j] = v;
 }
 
 /* The step's events into the voices: prepared by the look-ahead, else
@@ -1496,7 +1517,7 @@ wr:
 SS_COLD(ss_slist)
 static void ss_slist(SsState *st, uint32_t d3, uint32_t me, uint32_t s)
 {
-    uint32_t a, p, q, w, hb, e, i, bc = 0u, sn = 0u, pl = 0u, ty = 0u, m = ~(1u << s);
+    uint32_t a, p, q, w, hb, e, i, j, bc = 0u, sn = 0u, pl = 0u, ty = 0u, m = ~(1u << s);
     a = s == me ? 0u : fi_at_slot(d3, me, s);
     hb = a ? ((const FiHdr *)(uintptr_t)a)->hb : st->fihb[s];
     e = a && (st->fiok >> s & 1u) && hb != st->fihb[s];    /* live */
@@ -1512,7 +1533,8 @@ static void ss_slist(SsState *st, uint32_t d3, uint32_t me, uint32_t s)
             ty |= 1u << (w & 255u);
             w &= 0xFFFFFFu;
             if (w == FI_ITEM(FI_CHANNELS, 1u, 4u)) bc = *(const uint32_t *)(uintptr_t)(p + 4u);
-            else if ((w & 0xFF00FFu) == FI_ITEM(FI_SOUNDS, 0u, 4u)) sn = p;
+            else if ((w & 255u) == FI_SOUNDS) sn = p;
+            else if (w == FI_ITEM(FI_DATA, 0u, 4u)) pl = 1u;    /* the short form: the same nine knobs, no entries */
             else if (w == FI_ITEM(FI_DATA, 9u, 4u)) {
                 pl = 1u;
 #pragma UNROLL(1)
@@ -1529,9 +1551,26 @@ static void ss_slist(SsState *st, uint32_t d3, uint32_t me, uint32_t s)
         st->bch = bc >> SS_CH0;
         e = sn ? *(const uint32_t *)(uintptr_t)sn >> 8 & 255u : 0u;
         if (e > SS_NSND) e = SS_NSND;
+        w = sn ? *(const uint32_t *)(uintptr_t)sn >> 16 & 255u : 0u;   /* entry width 2, 3 or 4 (4: the kind byte comes first) */
+        if (w < 2u || w > 4u) e = 0u;
+        q = w == 4u;                    /* the kind byte (width 4) is skipped */
+        p = sn + 4u;
+        if (e != st->src) {             /* a new list (its size changed; a patch change or gap, a source gone: src 0):
+                                         * the names, and the knobs' maxes change: jump (a value past the new max
+                                         * comes back). Not at every look: the copy cost ~30 % of a call */
+            st->jreq = 1u;
 #pragma UNROLL(1)
-        for (i = 0u; i < e; i++) st->snm[i] = *(const uint32_t *)(uintptr_t)(sn + 4u + 4u * i);
+            for (i = 0u; i < e; i++, p += w) {
+#pragma UNROLL(1)
+                for (j = 0u; j < 3u; j++)   /* width 2: two characters, the third stays 0 */
+                    st->snm[3u * i + j] = j + q < w ? *(const volatile uint8_t *)(uintptr_t)(p + q + j) : 0u;
+            }
+        }
         st->src = e;
+        if ((e > 63u) != st->wide) {    /* Bass / Keys split again (the list's size is known now) */
+            st->wide = e > 63u;
+            ss_set_load(st);
+        }
     } else if (st->ssl == s) {          /* it was: gone */
         st->bch = 0u;
         st->src = 0u;
@@ -1551,7 +1590,7 @@ static inline void ss_play(SsState *st, unsigned int *ctx)
     float *params = (float *)(uintptr_t)ctx[1];
     float *fx = (float *)(uintptr_t)ctx[5];
     float inc, s, bg, kg, len;
-    uint32_t i, j, ki, bi, lm, ev;
+    uint32_t i, j, bi, lm, ev;
 
     if (st->hold) st->hold--;                       /* after a patch change */
     if (params[0] < 0.5f || st->pn == 0u || st->hold) {
@@ -1584,15 +1623,12 @@ static inline void ss_play(SsState *st, unsigned int *ctx)
     ss_drums(st, params, j);
 #endif
     inc = (j ? (float)(39u + j) : ss_pedal_bpm(zm_s_fw(&st->zm))) * SS_STEP_PER_BPM;
-    /* Keys (j 0), Bass (j 1): value = sound * 20 + level: to the sound
+    /* Keys (j 0), Bass (j 1): value = sound code | volume << 7: to the sound
      * source at a change (ss_pcc), the level for the own voices */
 #pragma UNROLL(1)
     for (j = 0u; j < 2u; ++j) {
-        bi = ss_setv(st, j ? SS_K_BASS : SS_K_KEYS, SS_NSND * SS_LEVELS - 1u);
-        ki = (bi * 205u) >> 12;                     /* sound: bi / 20, exact below 1024 */
-        bi -= ki * SS_LEVELS;                       /* level */
-        st->pg[j] = (float)bi * (0.1f * SS_V_GAIN);
-        if ((ki | bi << 8) != st->psent[j]) ss_pcc(st, j, ki, bi);
+        bi = ss_bkv(st, j);
+        if (bi != st->psent[j]) ss_pcc(st, j, bi);
     }
     kg = st->pg[0]; bg = st->pg[1];
     lm = 15u >> st->ms[SS_OPT_CPB];                 /* song bar line: step & lm == 0 */
@@ -1997,10 +2033,11 @@ void SS_AUDIO_FUNC(unsigned int *ctx)
 
     if (st->jreq) {                     /* field knobs jump to the bar's values */
         st->jreq = 0u;
-        ch = st->sel != 0u ? 0u : st->opt < SS_OPT_TRIM ? SS_V_BY_OPT >> 4u * st->opt & 15u : st->opt;
+        ch = st->sel != 0u ? 0u : st->opt >= SS_OPT_TRIM ? st->opt : st->opt < 8u ? SS_V_BY_OPT >> 4u * st->opt & 15u : 2u * st->opt - 14u;
         rh = st->sel != 0u ? 0u : st->opt < SS_OPT_SET ? st->ms[st->opt]
-           : st->opt < SS_OPT_TRIM ? ss_setv(st, SS_K_RHY1 + st->opt - SS_OPT_SET, ss_vmax(st))
+           : st->opt < SS_OPT_TRIM ? st->sv[st->opt - SS_OPT_SET]
            : st->last[SS_K_RHYTHM];
+        if (st->sel == 0u && rh > ss_vmax(st)) rh = ss_vmax(st);   /* a sound the list lacks (other bank): the knob at its max */
         if (st->sel > 0u) {
             idx = st->sel - 1u;
             if (idx < st->cn) {
@@ -2123,11 +2160,10 @@ static inline int ss_cpy(char *s, const char *p, int m)
  * end; numbers go through the one digit routine: s[0..n), then v (0..299). */
 static int ss_text(uint32_t k, uint32_t v, char *s)
 {
-    const volatile SsState *st = ss_g;
+    const SsState *st = (const SsState *)ss_g;
     uint32_t sw = k & SS_T_NAME;        /* STATUS name line: the chords (see ss_name) */
     k &= ~SS_T_NAME;
     uint32_t sel = 0u, stat = 0u, idx, h = 0u, t = 0u, w = ~0u;  /* w: text pool string (~0: a number) */
-    uint32_t lv = ~0u;                  /* Keys / Bass: then ":" + level lv */
     int n = 0, m = 7;                   /* m: text length limit */
     if (st) { sel = st->sel; stat = st->stat; }
     idx = sel - 1u;
@@ -2139,14 +2175,12 @@ static int ss_text(uint32_t k, uint32_t v, char *s)
             s[n] = (char)(t + (t < 11u ? '0' - 1u : t < 37u ? 'A' - 11u : 'a' - 37u));
         s[n] = 0;
         return n;
-    } else if (k >= SS_K_BASS) {        /* Bass / Keys: "PB:70" (the list's name, level x 5), "Sw:70" */
-        for (; v >= SS_LEVELS; v -= SS_LEVELS) ++h;
-        w = SS_S_INSTR;
-        lv = v;
-        if (st && h < st->src) {        /* the entry's name characters (fxinfo v1: bytes 1..3) */
-            t = st->snm[h];
-            for (; n < 3 && (t >> (8 * n + 8) & 255u) >= 0x20u; ++n) s[n] = (char)(t >> (8 * n + 8));
-            s[n++] = ':'; s[n++] = (char)('0' + (lv >> 1)); s[n++] = (char)('0' + 5u * (lv & 1u)); s[n] = 0;
+    } else if (k >= SS_K_BASS) {        /* Bass / Keys: the list's sound name "PB", "Saw" (no list), "None" */
+        h = v - 1u;                     /* the list entry (none: wraps) */
+        w = v ? SS_S_INSTR : SS_S_INSTR + 1u;
+        if (st && h < st->src) {      /* the entry's name characters */
+            for (; n < 3 && st->snm[3u * h + n] >= 0x20u; ++n) s[n] = (char)st->snm[3u * h + n];
+            s[n] = 0;
             return n;
         }
     } else if (k == SS_K_TEMPO) {       /* "Pedal", BPM (the table word may carry the clock: SS_CK_SYNC) */
@@ -2194,9 +2228,11 @@ static int ss_text(uint32_t k, uint32_t v, char *s)
     } else if (k == SS_K_RHYTHM) {
         if (sel == 0u) {
             h = st->opt;
-            if (h < SS_OPT_TRIM)        /* -1 / 0 / +1, 1 / 2 / 4 */
+            if (h >= SS_OPT_SET && h < SS_OPT_TRIM)     /* B.VOL, K.VOL: 13 25 38 50 63 75 88 100 */
+                v = (25u * v + 26u) >> 1;
+            else if (h < SS_OPT_SET)    /* -1 / 0 / +1, 1 / 2 / 4 */
                 w = SS_S_WORD + SS_W_OPTV + 3u * h + (v > 2u ? 2u : v);
-            else                        /* TRIM, CLEAR: NO / YES / YES 5 .. YES 1, DONE */
+            else                       /* TRIM, CLEAR: NO / YES / YES 5 .. YES 1, DONE */
                 w = SS_S_WORD + (v ? SS_W_YES : st->cdone ? SS_W_DONE : SS_W_NO);
         } else if (idx >= st->cn || !SP_HAS_RHY(st->cand[idx] & 31u)) {
             w = SS_S_WORD + SS_W_DASH3; /* no rhythm: past the song end, a rest or END */
@@ -2212,9 +2248,6 @@ static int ss_text(uint32_t k, uint32_t v, char *s)
             t = h < 24u && (h & 1u);
         }
         n += ss_cpy(s + n, ss_str(st->k, w), m - n);
-        if (lv != ~0u) {                /* Keys / Bass: ":" + the level x 5, two digits */
-            s[n++] = ':'; s[n++] = (char)('0' + (lv >> 1)); s[n++] = (char)('0' + 5u * (lv & 1u)); s[n] = 0;
-        }
         if (t) { s[n++] = 'm'; s[n] = 0; }
         if (m == 5 || m == 6) {         /* spaces to m characters: the arrow text (5), so the arrow stays put
                                          * (MS right-aligns values, G1on centres those of 5 characters); the

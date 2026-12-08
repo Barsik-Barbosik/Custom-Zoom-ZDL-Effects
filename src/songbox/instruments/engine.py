@@ -31,11 +31,43 @@ A new note: lp2 = 1, bp = bp0, menv = menv mk + m0, ip2 = ip2 r0 + ip m2.
 REC fields are in signal units: g0, g1 per unit of LOW's sum, r2 / q2 / b2 /
 b3 per unit of HIGH's sum relative to LOW's; record() folds the table
 scales in.
+
+Model-only extensions (EXTRA; not in the C record yet, so the generated
+headers and every existing instrument are unchanged; all default to off):
+  pe      pitch envelope: both phase steps x (1 + pe bp); bp decays by bdec
+          from bp0 (pe > 0 glides down onto the note, pe < 0 scoops up)
+  mx      how HIGH meets LOW. 0 = added (above). 1 = phase modulation (FM):
+          LOW is read at ip + high(ip2) s1 (s1 = env (r2 + q2 menv + b2 bp) in
+          cycles of phase, peak of HIGH = 1; index in radians = 2 pi s1).
+          2 = multiply (ring mod / AM): x = s0 low(ip) (rc + s1 high(ip2)),
+          s1 = r2 + q2 menv + b2 bp (no env: s0 has it)
+  rc      the ring mod's constant: 0 = pure ring, 1 = no change
+  n0, n1  noise level: sn = env (n0 + n1 bp); x += sn noise. White noise,
+          then the one-pole low-pass nl += nk (noise - nl); the noise read
+          is na noise + nb nl (low-pass: na 0, nb 1; high-pass: na 1, nb -1;
+          white: na 1, nb 0). The noise needs no table: g0 = 0 and an empty
+          LOW give a pure noise voice (hats, wind).
+  nm      noise shaped by the tone: the noise read x (1 + nm x_tone), x_tone =
+          the tone's sample before the noise (nm ~ depth / the tone's peak): the
+          noise follows the tone's harmonics (a breath fused with the pitch) and
+          sounds less like hiss
+  vb, vl  velocity (Voice.vel 0..1, 1 = full): the HIGH / mid / FM index gain
+          x ((1 - vb) + vb vel), the level (tone, noise, transient) x
+          ((1 - vl) + vl vel)
+  kd      key-follow: decay / brightness decay rates x dk = (note Hz / 220)^kd
+          (1 - dk (1 - dec8): the block step's first-order power)
+  c0, c1, bd2, bq0   a mid band (the model's MID terms, a third table; x s0
+          (c0 + c1 bq)): bq = bq0 at a note, bq *= bd2 per sample (its own
+          decay, between LOW's sustain and HIGH's fast decay)
+  ksf     register split in Hz (0 = none): notes from ksf on play the tab's
+          LOW2 / HIGH2 / MID2 tables (fewer, softer partials up there)
+  tr, tg, tw   a transient one-shot (src/sndbank2/voices/transients.py id, gain,
+          rate in table samples per sample): x += tg vsl one-shot[tp]
 """
 
 from __future__ import annotations
 
-from inst_lib import WT_BITS, WT_N, WT_OFS, coef, psin, rise
+from inst_lib import SR, WT_BITS, WT_N, WT_OFS, coef, psin, rise
 
 TWO32 = 4294967296.0
 BLK = 8                     # samples per block (C SS_BLK = one audio call)
@@ -48,6 +80,8 @@ FLOATS = ("pa", "pb", "pc", "att", "dec", "rel", "bdec", "ma", "mb", "g0", "g1",
           "r2", "q2", "b2", "b3", "e", "la", "dc", "t0", "ts", "tt", "post",
           "bp0", "mk", "m0")
 INTS = ("rot", "sh", "r0", "m2")
+EXTRA = dict(pe=0.0, mx=0, rc=1.0, n0=0.0, n1=0.0, nk=0.0, na=0.0, nb=0.0,
+             nm=0.0, vb=0.0, vl=0.0, kd=0.0, c0=0.0, c1=0.0, bd2=1.0, bq0=0.0, ksf=0.0, tr=0, tg=0.0, tw=0.25)
 
 # a plain instrument: note at ip, no second / third read, no LFO, no clip
 # colour, no DC blocker; organ-like envelope
@@ -102,17 +136,18 @@ def table(lw: list, hw: list) -> list:
 
 def block_steps(r: dict) -> dict:
     """C SsBlk (ss_wt_build): BLK samples of the level recurrences at once."""
-    l = p = ma = rl = at = 1.0
+    l = p = ma = rl = at = q = 1.0
     se = sm = 0.0
     for _ in range(BLK):
         l *= r["dec"]
         p *= r["bdec"]
+        q *= r["bd2"]
         se = se * (1.0 - r["att"]) + l
         sm = sm * r["ma"] + p
         ma *= r["ma"]
         rl *= r["rel"]
         at *= 1.0 - r["att"]
-    return dict(dec8=l, bdec8=p, ma8=ma, rel8=rl, at8=at, se=se * r["att"], sm=sm * r["mb"])
+    return dict(dec8=l, bdec8=p, bd28=q, ma8=ma, rel8=rl, at8=at, se=se * r["att"], sm=sm * r["mb"])
 
 
 class Instrument:
@@ -122,6 +157,7 @@ class Instrument:
 
     def __init__(self, mod, tab=None):
         rec = dict(DEFAULTS)
+        rec.update(EXTRA)
         for k in mod.REC:
             if k not in rec:
                 raise ValueError(f"{mod.__name__}: REC field {k!r} unknown")
@@ -130,33 +166,67 @@ class Instrument:
         tab = mod if own else tab
         self.low, tso = scaled_terms(tab.LOW, TSO_PEAK)
         self.high, tsc = scaled_terms(getattr(tab, "HIGH", []), TSC_PEAK)
+        self.mid = scaled_terms(getattr(tab, "MID", []), TSC_PEAK)[0]
+        self.reg2 = hasattr(tab, "LOW2")                    # a second table set for the upper register
+        if self.reg2:
+            self.low2 = scaled_terms(tab.LOW2, TSO_PEAK)[0]
+            self.high2 = scaled_terms(getattr(tab, "HIGH2", []), TSC_PEAK)[0]
+            self.mid2 = scaled_terms(getattr(tab, "MID2", []), TSC_PEAK)[0]
+        self.tlib = None
+        if rec["tr"]:                   # SndBank2 only: its voices/ is on the path then
+            from transients import LIB as TRANS
+            self.tlib = TRANS[int(rec["tr"])][1]
         if not own:
             tso, tsc = TSO_PEAK, TSC_PEAK
         rec["g0"] /= tso
         rec["g1"] /= tso
-        for k in ("r2", "q2", "b2", "b3"):
+        for k in ("r2", "q2", "b2", "b3", "c0", "c1"):
             rec[k] *= tso / tsc
+        if rec["mx"]:                   # HIGH is a modulator: s1 is in cycles / ring depth
+            for k in ("r2", "q2", "b2"):
+                rec[k] *= tsc / tso / tsc
         for k in INTS:
             rec[k] = int(rec[k]) & MASK
         self.rec = rec
         self.blk = block_steps(rec)
-        self._t = None
+        self._t = self._tm = self._t2 = self._tm2 = None
 
     def t(self) -> list:
         if self._t is None:
             self._t = table(self.low, self.high)
         return self._t
 
+    def tabs(self, reg: int) -> tuple:
+        """(low|high table, mid table) of a register (0 / 1)."""
+        if reg and self.reg2:
+            if self._t2 is None:
+                self._t2, self._tm2 = table(self.low2, self.high2), table(self.mid2, [])
+            return self._t2, self._tm2
+        if self._tm is None:
+            self._tm = table(self.mid, [])
+        return self.t(), self._tm
+
     def levels(self, v) -> tuple:
-        """The three read levels s0, s1, s2 of voice v now."""
+        """The read levels s0 (low), s1 (high), s2 (third), sn (noise), s3 (mid) of voice v now."""
         r = self.rec
-        s0 = v.env * (r["g0"] + r["g1"] * v.menv)
-        return s0, s0 * (r["r2"] + r["q2"] * v.menv + r["b2"] * v.bp), s0 * r["b3"] * v.bp
+        s0 = v.env * (r["g0"] + r["g1"] * v.menv) * v.vsl
+        sn = v.env * (r["n0"] + r["n1"] * v.bp) * v.vsl
+        h = (r["r2"] + r["q2"] * v.menv + r["b2"] * v.bp) * v.vsb
+        if r["mx"]:
+            return s0, (v.env * h if r["mx"] == 1 else h), 0.0, sn, 0.0
+        return s0, s0 * h, s0 * r["b3"] * v.bp, sn, s0 * (r["c0"] + r["c1"] * v.bq) * v.vsb
 
     def render(self, v) -> float:
         """One sample of voice v (inst_lib.Voice; v.att < 1: a new note)."""
-        r, t, bk = self.rec, self.t(), self.blk
+        r, bk = self.rec, self.blk
         if v.att < 1.0:
+            hz = v.f * SR
+            v.vsl = (1.0 - r["vl"]) + r["vl"] * v.vel
+            v.vsb = (1.0 - r["vb"]) + r["vb"] * v.vel
+            v.dk = (hz / 220.0) ** r["kd"] if r["kd"] else 1.0
+            v.reg = 1 if (r["ksf"] and hz >= r["ksf"]) else 0
+            v.bq = r["bq0"]
+            v.tp = 0.0
             v.att = 1.0
             v.lp2 = 1.0
             v.bp = r["bp0"]
@@ -166,21 +236,30 @@ class Instrument:
         if v.bk == 0:                   # a block's start (C ss_run)
             tf = float(abs((v.ip3 >> 1) - 0x40000000))
             v.ip3 = (v.ip3 + BLK * r["rot"]) & MASK
-            v.d1 = int(v.f * (r["pa"] + r["pb"] * tf))
-            v.d2 = int(v.f * (r["pc"] + r["pb"] * tf))
+            g = v.f * (1.0 + r["pe"] * v.bp)
+            v.d1 = int(g * (r["pa"] + r["pb"] * tf))
+            v.d2 = int(g * (r["pc"] + r["pb"] * tf))
             a = self.levels(v)
             k = 1.0 if v.gate > 0 else 0.0
             v.env = v.env * (bk["rel8"] + k * (bk["at8"] - bk["rel8"])) + k * bk["se"] * v.lp2
-            v.lp2 *= bk["dec8"]
-            v.menv = v.menv * bk["ma8"] + bk["sm"] * v.bp
-            v.bp *= bk["bdec8"]
+            if r["kd"]:                 # key-follow: the decay rates x dk (first-order power)
+                v.lp2 *= 1.0 - v.dk * (1.0 - bk["dec8"])
+                v.menv = v.menv * bk["ma8"] + bk["sm"] * v.bp
+                v.bp *= 1.0 - v.dk * (1.0 - bk["bdec8"])
+                v.bq *= 1.0 - v.dk * (1.0 - bk["bd28"])
+            else:
+                v.lp2 *= bk["dec8"]
+                v.menv = v.menv * bk["ma8"] + bk["sm"] * v.bp
+                v.bp *= bk["bdec8"]
+                v.bq *= bk["bd28"]
             v.lv = list(a)
             v.dl = [(z - y) * (1.0 / BLK) for y, z in zip(a, self.levels(v))]
         v.bk = (v.bk + 1) % BLK
         v.ip = (v.ip + v.d1) & MASK
         v.ip2 = (v.ip2 + v.d2) & MASK
         v.lv = [y + d for y, d in zip(v.lv, v.dl)]
-        s0, s1, s2 = v.lv
+        s0, s1, s2, sn, s3 = v.lv
+        t, tm = self.tabs(v.reg)
         sh = 32 - WT_BITS
         fm = (1 << sh) - 1
         j, f = v.ip >> sh, (v.ip & fm) * (1.0 / (1 << sh))
@@ -189,7 +268,33 @@ class Instrument:
         j2, f2 = v.ip2 >> sh, (v.ip2 & fm) * (1.0 / (1 << sh))
         ca, cb = t[j2] >> 16, t[j2 + 1] >> 16
         j3 = ((v.ip << r["sh"]) & MASK) >> sh
-        x = s0 * (oa + (ob - oa) * f) + s1 * (ca + (cb - ca) * f2 - WT_OFS) + s2 * ((t[j3] >> 16) - WT_OFS)
+        hv = ca + (cb - ca) * f2 - WT_OFS
+        if r["mx"] == 1:                # FM: LOW read at the phase + the modulator
+            m = s1 * hv
+            fr = m - float(int(m))
+            ipm = (v.ip + ((int(fr * 2147483648.0) << 1) & MASK)) & MASK
+            j, f = ipm >> sh, (ipm & fm) * (1.0 / (1 << sh))
+            oa = (t[j] & 0xFFFF) - (0x10000 if t[j] & 0x8000 else 0)
+            ob = (t[j + 1] & 0xFFFF) - (0x10000 if t[j + 1] & 0x8000 else 0)
+            x = s0 * (oa + (ob - oa) * f)
+        elif r["mx"] == 2:              # ring mod / AM
+            x = s0 * (oa + (ob - oa) * f) * (r["rc"] + s1 * hv)
+        else:
+            x = s0 * (oa + (ob - oa) * f) + s1 * hv + s2 * ((t[j3] >> 16) - WT_OFS)
+            if s3:                      # the mid band: a third table at ip
+                ma = (tm[j] & 0xFFFF) - (0x10000 if tm[j] & 0x8000 else 0)
+                mb = (tm[j + 1] & 0xFFFF) - (0x10000 if tm[j + 1] & 0x8000 else 0)
+                x += s3 * (ma + (mb - ma) * f)
+        if sn:
+            v.nz = (v.nz * 1664525 + 1013904223) & MASK
+            n = (v.nz - (1 << 32 if v.nz & 0x80000000 else 0)) * (1.0 / 2147483648.0)
+            v.nl += r["nk"] * (n - v.nl)
+            x += sn * (r["na"] * n + r["nb"] * v.nl) * (1.0 + r["nm"] * x)
+        if self.tlib and v.tp < len(self.tlib) - 1:     # the transient one-shot
+            i = int(v.tp)
+            a = self.tlib[i]
+            x += r["tg"] * v.vsl * (a + (self.tlib[i + 1] - a) * (v.tp - i))
+            v.tp += r["tw"]
         c = abs(x + 1.0) - abs(x - 1.0)
         y = 0.75 * c + c * c * (r["e"] - 0.0625 * c)
         u = v.ip3

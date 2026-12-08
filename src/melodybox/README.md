@@ -7,7 +7,7 @@ and a bass line) through SndBank (`src/sndbank/`), the sound source, on MIDI
 channels 1 and 2 (one SndBank in the patch plays every sender).
 Without SndBank, MelodyBox plays both tracks itself with a simple
 built-in voice each (a soft sawtooth synth, about as loud as SndBank's PB);
-SOUND1 / SOUND2 then show `Sw` and set only its volume (the chosen
+SOUND1 / SOUND2 then show `Saw` (sound) and VOL1 / VOL2 set only its volume (the chosen
 SndBank sound is kept for when SndBank is back). The guitar signal passes
 through.
 
@@ -46,8 +46,10 @@ The pedal's three knobs show only a small part of the whole editor:
   | Setting | Question | Values |
   |---|---|---|
   | TEMPO | Song tempo is: | Pedal (default: the pedal's tempo), 40 … 250 BPM (not used while SongBox leads) |
-  | SOUND1 | Trk1 sound is: | SndBank's sound and its volume, shown as `EP:70` (the names come from SndBank's [sound list](../common/fxinfo/README.md); `Sw:70` = volume only, when there is none): sounds PB (default), Tr, OJ (jazz organ), OR (rock organ), EP, Mr (marimba), Kl (kalimba), Sy (synth), Pk (pluck), each at volume 00 (silent) … 95, 50 = normal (default) |
-  | SOUND2 | Trk2 sound is: | the same |
+  | SOUND1 | Trk1 sound is: | `None` (silent), then SndBank's sounds by name (the names come from SndBank's [sound list](../common/fxinfo/README.md); `Saw` = the built-in voice, when there is no list); default: the first sound |
+  | VOL1 | Trk1 level is: | 8 volume steps: 13, 25, 38, 50, 63 (default), 75, 88, 100 |
+  | SOUND2 | Trk2 sound is: | the same (default: the third sound) |
+  | VOL2 | Trk2 level is: | the same as VOL1 |
   | LENGTH | Steps in song: | 16 (default), 32, 64, 128 (both tracks) |
   | GRID | Step grid is: | 1/16 (default), 1/8 (both tracks) |
   | CLEAR | Clear the song? | NO (default), YES: counts down `YES 5` … `YES 1`, then both tracks are empty and the knob shows `DONE`; NO or leaving the option stops the countdown |

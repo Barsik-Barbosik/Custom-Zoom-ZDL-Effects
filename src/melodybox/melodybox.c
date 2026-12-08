@@ -17,21 +17,22 @@
  * INFO is the last value of knob 1; it shows the play position and
  * alternates Free and Used bit counts as SongBox does.
  *
- * MENU (as SongBox's): knob 2 picks the option (text TEMPO, SOUND1, SOUND2,
- * LENGTH, GRID, CLEAR: YES counts down 5 s, then both tracks are emptied), the knob names spell its question, knob 3 gives the
+ * MENU (as SongBox's): knob 2 picks the option (text TEMPO, SOUND1, VOL1, SOUND2,
+ * VOL2, LENGTH, GRID, CLEAR: YES counts down 5 s, then both tracks are emptied), the knob names spell its question, knob 3 gives the
  * answer: TEMPO Pedal (0, default: the pedal's tempo) or 40..250 BPM (39 +
  * value), LENGTH 16 / 32 / 64 / 128 steps and GRID 1/16 or 1/8 (a step's
  * length in playback) for both tracks, SOUND1 / SOUND2 the sound source's
- * sound and its level for track 1 / 2 (value = sound * 20 + level, as
- * SongBox's Bass / Keys knobs; text "EP:70": the sound's name from the
- * sound list (see "Sound names" below), level x 5, 00 = silent, 50 = x1,
- * default sound 0 at 50). Back on a track, knobs 2 and 3 jump
- * back to the step and its value.
+ * sound for track 1 / 2 (code 0 = None: silent, then the sounds of the sound
+ * list, see "Sound names" below; "Saw" while there is no list) and VOL1 /
+ * VOL2 its volume (8 steps, shown 13 25 38 50 63 75 88 100; default sound 1 /
+ * 3 at 63). A value past the list's size (another bank) shows at the max.
+ * Back on a track, knobs 2 and 3 jump back to the step and its value.
  *
  * Saving (as SongBox's): the steps and settings are saved in the patch
  * after each change, packed with packer/melopack.h into a storage chain:
- * part 0 = MelodyBox's own knobs 4-9 (also SOUND1 / SOUND2, 9 bits each,
- * stored XOR MB_SND_X so an empty part reads PB at 50), then the storage
+ * part 0 = MelodyBox's own knobs 4-9 (also each track's sound code and volume,
+ * 9 bits: 6 + 3 bits, or 7 + 2 with a list of more than 63 sounds, see
+ * MB_SND_X, stored XOR it so an empty part reads its defaults), then the storage
  * effects in its owner range (the slots after it up to the next storage
  * user, wrapping; storage users publish an fxinfo USER item, as MelodyBox
  * does): SndBank first (a live info block with DATA and CHANNELS items),
@@ -161,7 +162,7 @@
 #ifdef MB_FULLWHY
 #define MB_MAGIC  0x4D42585Au           /* "MBXZ": the FULL-reason test build's layout */
 #else
-#define MB_MAGIC  0x4D425853u           /* "MBXS"; new value on any state layout change */
+#define MB_MAGIC  0x4D425859u           /* "MBXY"; new value on any state layout change */
 #endif
 #endif
 #define MB_NKNOB  3u                    /* knobs showing items */
@@ -182,21 +183,26 @@
  * hold (Hld last); the grid keeps 0 rest, 1 hold, 2.. notes */
 #define MB_G2K(g) ((g) == MB_HOLD ? MB_MAXVAL : (g) > MB_HOLD ? (g) - 1u : (g))
 #define MB_K2G(k) ((k) == MB_MAXVAL ? MB_HOLD : (k) ? (k) + 1u : 0u)
-#define MB_NOPT   6u                    /* MENU options: */
+#define MB_NOPT   8u                    /* MENU options: */
 #define MB_O_TEMPO 0u                   /* TEMPO: 0 Pedal, else 39 + value BPM (40..250) */
-#define MB_O_SND  1u                    /* SOUND1, SOUND2: track 1 / 2's bus sound value */
-#define MB_O_LEN  3u                    /* LENGTH: n = 16 << value (both tracks) */
-#define MB_O_GRID 4u                    /* GRID: 0 = 1/16, 1 = 1/8 (both tracks) */
-#define MB_O_CLEAR 5u                   /* CLEAR: 0 NO, 1 YES (countdown, then both tracks empty; the value stays 0) */
-#define MB_ISSND(o) ((o) - MB_O_SND < 2u)   /* option o is SOUND1 / SOUND2 */
+#define MB_O_SND  1u                    /* SOUND1, SOUND2 (options 1, 3): track 1 / 2's sound code, 0 None, 1.. the list's sounds */
+#define MB_O_VOL  2u                    /* VOL1, VOL2 (options 2, 4): track 1 / 2's volume step 0..7 (shown 13 25 38 50 63 75 88 100) */
+#define MB_O_LEN  5u                    /* LENGTH: n = 16 << value (both tracks) */
+#define MB_O_GRID 6u                    /* GRID: 0 = 1/16, 1 = 1/8 (both tracks) */
+#define MB_O_CLEAR 7u                   /* CLEAR: 0 NO, 1 YES (countdown, then both tracks empty; the value stays 0) */
+#define MB_ISSND(o) ((o) == MB_O_SND || (o) == MB_O_SND + 2u)   /* option o is SOUND1 / SOUND2 */
+#define MB_ISSV(o) ((o) - MB_O_SND < 4u)                        /* SOUND1, VOL1, SOUND2, VOL2 */
 #define MB_CLR_SEC 5513u                /* audio calls per second (44100 / 8) */
 #define MB_CLR_N   5u                   /* CLEAR: "YES 5" .. "YES 1", then cleared */
-#define MB_LEVELS 20u                   /* sound value = sound * MB_LEVELS + level (as SongBox's Bass) */
-#define MB_SND_DEF 10u                  /* PB at level 10 (shown 50, x1) */
-#define MB_SND_X   MB_SND_DEF           /* stored sound value = value ^ MB_SND_X (zeros: the default) */
+/* Part 0 holds each track's sound code and volume in 9 bits, split by the sound list's size (st->wide: more than 63
+ * sounds, SndBank2): code 6 bits + step 3 bits, or code 7 bits + 2 bits (stored 0..3 = steps 1 3 5 7). Stored
+ * XOR MB_SND_X: an empty part reads sound 1 / 3 at step 4 (63 %, or 75 % when wide: the same bits in both splits). */
+#define MB_SND_X(t) (257u + 2u * (t))
+/* The volume step u on the 20 scale (2 5 7 10 12 14 17 19), as SongBox's */
+#define MB_LV20(u) ((((u) + 1u) * 19u + 4u) >> 3)
 #define MB_OMAX(o) ((o) == MB_O_TEMPO ? MP_TEMPO_MAX : (o) == MB_O_LEN ? 3u : (o) >= MB_O_GRID ? 1u /* GRID, CLEAR */ \
-                    : MB_MAXSND * MB_LEVELS - 1u)
-#define MB_MAXSND 25u                   /* sounds used of a sound list (a stored sound value has 9 bits) */
+                    : 7u)               /* VOL (the sounds' max: mb_o3) */
+#define MB_MAXSND 127u                  /* sounds used of a sound list: the 7-bit code field's largest value (0 = None) */
 #define MB_FXID   522u                 /* own effect id (mirrors FXID in build.py) */
 #define MB_ID     ((7u << 24) | MB_FXID)    /* own slot record word */
 #define MB_DB_ID  ((7u << 24) | 520u)   /* DrumBox (SFX 520): follows the playback */
@@ -263,7 +269,8 @@ typedef struct {
     } nmc;                              /* knob names as written into the descriptor */
     uint32_t mode;                      /* 0 MENU, 1 TRK1, 2 TRK2, 3 INFO (4: jump after load) */
     uint32_t off, edit, k3;             /* scroll offset; knob 2 / knob 3 values as last seen */
-    uint32_t opt, ov[MB_NOPT];          /* MENU option shown; values: tempo, sounds, length code, grid, clear */
+    uint32_t opt, ov[MB_NOPT];          /* MENU option shown; values: tempo, sound 1, volume 1, sound 2, volume 2, length code, grid, clear */
+    uint32_t wide;                      /* the sound list has more than 63 sounds: sound fields 7 bits + 2 volume, else 6 + 3 */
     uint32_t clr, clrc, cdone;          /* CLEAR countdown: seconds left (shown), calls left of this second; DONE shown until touched */
     uint8_t  grid[MB_NTRK][MB_MAXN];    /* step values per track: 0 rest, 1 hold, 2 + pitch */
     uint32_t play, step, len;           /* playing, step 0.., loop length in steps */
@@ -277,10 +284,11 @@ typedef struct {
     float    venv[MB_NTRK], vtgt[MB_NTRK], vlp[MB_NTRK];   /* own voice per track: level, its target, low-pass */
     float    vgn[MB_NTRK];              /* own voice per track: gain (SOUND's level, at the note on) */
     uint32_t src;                       /* sounds in the sound list (fxinfo), 0 = none: SOUND shows the own voice */
-    uint32_t snm[MB_MAXSND];            /* the list's entries: kind, then up to 3 name characters (NUL padded) */
+    uint32_t snm[MB_MAXSND];            /* the list's entries: kind, then up to 3 name characters (NUL padded; 2 / 3 B entries: no kind) */
     uint32_t srcch;                     /* channels played by live sound sources (fxinfo channels items, polled) */
     uint32_t chs[MB_NSLOT];             /* per slot: its channels as a source paired with us (mb_slist) */
     uint32_t sns;                       /* the slot of the sound list in snm + 1 (0: none) */
+    uint32_t snk;                       /* the list as last copied: its block's sum ^ slot (0: copy again) */
     uint32_t fihb[MB_NSLOT];            /* per slot: the info block's heartbeat at the previous poll */
     uint32_t fiok;                      /* bit s: slot s had a valid info block at the previous poll */
     uint32_t dpl, dkp;                  /* bit s: slot s's live block offers storage (DATA): Floppy /
@@ -303,7 +311,7 @@ typedef struct {
     uint32_t unset, settle;             /* the poll saw rows unlike their records; polls left of the settle window */
     uint32_t pslot[MP_MAXPARTS];        /* slot of part q (part 0: the own) */
     uint32_t rw[MB_NW], pw[MB_NW], cw[MB_NW];  /* storage words: this poll, the previous, last loaded / saved */
-    uint32_t sov[3];                    /* TEMPO, LENGTH, GRID as last saved (= ov[0], ov[3], ov[4]) */
+    uint32_t sov[3];                    /* TEMPO, LENGTH, GRID as last saved (= ov[0], ov[5], ov[6]) */
     uint32_t dslot, dt, dwait;          /* DrumBox: slot (MB_NOSLOT none); MB_DB_T, MB_DB_R as last written; calls waited */
     uint32_t sbslot, sbw, sbage;        /* SongBox: slot (MB_NOSLOT none), its last clock word, calls since */
     uint32_t lead, lst;                 /* the first MelodyBox before us: its slot + 1 (0: we lead), its state address */
@@ -361,30 +369,33 @@ static const char mb_letter[13] = ".CCDDEFFGGAAB";
  * knob). */
 #define MB_S_MODE   0u                  /* MENU, TRK1, TRK2, INFO */
 #define MB_S_SCRLL   4u
-#define MB_S_OPT    5u                  /* TEMPO, SOUND1, SOUND2, LENGTH, GRID, CLEAR */
-#define MB_S_PEDAL  11u                 /* TEMPO 0 (the others: the BPM digits) */
-#define MB_S_NO     12u                 /* CLEAR: NO, YES, DONE */
-#define MB_S_LEN    15u                 /* 16 .. 128 */
-#define MB_S_GRID   19u                 /* 1/16, 1/8 */
-#define MB_S_Q      21u                 /* 3 words per option */
-#define MB_S_FULL   39u                 /* an unsaved edit: the warning names of knobs 1, 2, 3 */
-#define MB_S_SAW    42u                 /* SOUND without a sound list: the own voice */
+#define MB_S_OPT    5u                  /* TEMPO, SOUND1, VOL1, SOUND2, VOL2, LENGTH, GRID, CLEAR */
+#define MB_S_PEDAL  13u                 /* TEMPO 0 (the others: the BPM digits) */
+#define MB_S_NO     14u                 /* CLEAR: NO, YES, DONE */
+#define MB_S_LEN    17u                 /* 16 .. 128 */
+#define MB_S_GRID   21u                 /* 1/16, 1/8 */
+#define MB_S_Q      23u                 /* 3 words per option */
+#define MB_S_FULL   47u                 /* an unsaved edit: the warning names of knobs 1, 2, 3 */
+#define MB_S_NONE   50u                 /* SOUND code 0 */
+#define MB_S_SAW    51u                 /* SOUND without a sound list: the own voice */
 #define MB_VBASE(o) ((o) == MB_O_LEN ? MB_S_LEN : MB_S_GRID)
 static const char mb_strs[] =
     "MENU \0" "TRK1 \0" "TRK2 \0" "INFO\0" "SCRLL\0"
-    "TEMPO\0" "SOUND1\0" "SOUND2\0" "LENGTH\0" "GRID\0" "CLEAR\0"
+    "TEMPO\0" "SOUND1\0" "VOL1\0" "SOUND2\0" "VOL2\0" "LENGTH\0" "GRID\0" "CLEAR\0"
     "Pedal\0"
     "NO\0" "YES\0" "DONE\0"
     "16\0" "32\0" "64\0" "128\0"
     "1/16\0" "1/8\0"
     "Song\0" "tempo\0" "is:\0"          /* TEMPO */
     "Trk1\0" "sound\0" "is:\0"          /* SOUND1 */
+    "Trk1\0" "level\0" "is:\0"          /* VOL1 */
     "Trk2\0" "sound\0" "is:\0"          /* SOUND2 */
+    "Trk2\0" "level\0" "is:\0"          /* VOL2 */
     "Steps\0" "in\0" "song:\0"          /* LENGTH */
     "Step\0" "grid\0" "is:\0"           /* GRID */
     "Clear\0" "the\0" "song?\0"         /* CLEAR */
     "Can't\0" "save:\0" "FULL!\0"      /* an unsaved edit doesn't fit the storage */
-    "Sw\0"
+    "None\0" "Saw\0"
 #ifdef MB_FULLWHY
     "F:1\0" "F:2\0" "F:3\0" "F:4\0" "F:5\0" "F:6\0" "F:7\0"     /* test build: why a save was refused */
 #endif
@@ -475,26 +486,24 @@ static void mb_info_name(volatile MbState *st, uint32_t k,
     dst[1] = hi;
 }
 
-/* A sound value's level (value mod MB_LEVELS). */
-#pragma FUNC_ALWAYS_INLINE(mb_lvl)
-static inline uint32_t mb_lvl(uint32_t v)
+/* Track t's sound code and volume step as one value (to see a change). */
+#pragma FUNC_CANNOT_INLINE(mb_sv)
+#pragma CODE_SECTION(mb_sv, ".text")
+static uint32_t mb_sv(const volatile MbState *st, uint32_t t)
 {
-    return v - MB_LEVELS * ((v * 205u) >> 12);  /* v / 20, exact below 1024 */
+    return st->ov[MB_O_SND + 2u * t] | st->ov[MB_O_VOL + 2u * t] << 7;
 }
 
-/* SOUND1 / SOUND2 with no sound list: one sound, the own voice ("Sw");
- * knob 3 sets only the level, the sound part is kept for the list. */
-#define MB_OWNSND(st, o) (MB_ISSND(o) && !(st)->src)
-
-/* MENU option o: knob 3's value (max 0) or its max (max 1). Out of line:
- * four calls from the knob code. */
+/* MENU option o: knob 3's value (max 0) or its max (max 1). The sounds' max:
+ * the list's size (code 0 = None, then its sounds); with no list (loading) the
+ * field's range, so a stored sound is never clamped. Out of line: four calls
+ * from the knob code. */
 #pragma FUNC_CANNOT_INLINE(mb_o3)
 #pragma CODE_SECTION(mb_o3, ".text")
 static uint32_t mb_o3(const volatile MbState *st, uint32_t o, uint32_t max)
 {
-    if (MB_OWNSND(st, o)) return max ? MB_LEVELS - 1u : mb_lvl(st->ov[o]);
-    if (!max) return st->ov[o];
-    return MB_ISSND(o) ? st->src * MB_LEVELS - 1u : MB_OMAX(o);
+    uint32_t m = MB_ISSND(o) ? (st->src ? st->src : 63u + 64u * st->wide) : MB_OMAX(o), v = st->ov[o];
+    return max ? m : v > m ? m : v;     /* a value past the max (another bank): at the max */
 }
 
 /* Send one note event (note 0 = off) of track t: while a sound source
@@ -511,7 +520,7 @@ static void mb_send(volatile MbState *st, uint32_t t, uint32_t note)
     uint32_t cnt, oct;
     if (!(st->bch >> t & 1u)) {
         if (note) {                     /* the track's own voice */
-            cnt = mb_lvl(st->ov[MB_O_SND + t]);
+            cnt = st->ov[MB_O_SND + 2u * t] ? MB_LV20(st->ov[MB_O_VOL + 2u * t]) : 0u;    /* None: silent */
             st->vgn[t] = (float)cnt * (0.1f * MB_V_GAIN);
             oct = (note * 43u) >> 9;    /* note / 12, exact below 128 */
             st->vinc[t] = mb_inc[note - 12u * oct] << oct;
@@ -541,10 +550,10 @@ static void mb_send(volatile MbState *st, uint32_t t, uint32_t note)
 static void mb_pcc(volatile MbState *st, uint32_t t)
 {
     MbOut *mo = (MbOut *)&st->out;      /* a plain local pointer: keeps midibus inlined */
-    uint32_t v = st->ov[MB_O_SND + t];
+    uint32_t v = mb_sv(st, t), c = v & 127u, l = c ? MB_LV20(v >> 7) : 0u;    /* None: level 0 */
     if (!st->bus || mb_out_room(mo) < 5u) return;
-    mb_out_msg(mo, 0xC0u | (t + st->choff), (v * 205u) >> 12, 0u);        /* v / 20, exact below 1024 */
-    mb_out_msg(mo, 0xB0u | (t + st->choff), 7u, (mb_lvl(v) * 107u) >> 4);
+    mb_out_msg(mo, 0xC0u | (t + st->choff), c ? c - 1u : 0u, 0u);
+    mb_out_msg(mo, 0xB0u | (t + st->choff), 7u, (l * 107u) >> 4);
     st->psent[t] = v;
 }
 
@@ -681,10 +690,26 @@ static void mb_keep(volatile MbState *st, uint32_t back)
             else st->sgrid[k][i] = st->grid[k][i];
         }
 #pragma UNROLL(1)
-    for (i = 0u; i < 3u; i++) {         /* TEMPO, LENGTH, GRID (options 0, 3, 4) */
-        k = i ? i + 2u : 0u;
+    for (i = 0u; i < 3u; i++) {         /* TEMPO, LENGTH, GRID (options 0, 5, 6) */
+        k = i ? i + 4u : 0u;
         if (back) st->ov[k] = st->sov[i];
         else st->sov[i] = st->ov[k];
+    }
+}
+
+/* SOUND1 / VOL1 / SOUND2 / VOL2 from part 0's polled words (bits 4..21, XOR
+ * MB_SND_X), split by the sound list's size (wide). Again when wide changes
+ * (the list is seen after the load). */
+MB_COLD(mb_sndr)
+static void mb_sndr(volatile MbState *st)
+{
+    uint32_t t, x, w = st->wide;
+#pragma UNROLL(1)
+    for (t = 0u; t < MB_NTRK; t++) {
+        x = (st->rw[0] >> (MP_KEY_BITS + t * MP_SND_BITS) ^ MB_SND_X(t)) & 511u;
+        st->ov[MB_O_SND + 2u * t] = x & (63u + 64u * w);
+        x >>= 6u + w;
+        st->ov[MB_O_VOL + 2u * t] = w ? 2u * x + 1u : x;
     }
 }
 
@@ -700,10 +725,7 @@ static void mb_load(volatile MbState *st, uint32_t patch)
     x = 27u - _lmbd(1u, n);             /* log2(n) - 4: 16 .. 128 -> 0 .. 3 */
     st->ov[MB_O_LEN] = x > 3u ? 3u : x;
     st->ov[MB_O_GRID] = s8;
-    x = (st->rw[0] >> MP_KEY_BITS ^ MB_SND_X) & 511u;
-    st->ov[MB_O_SND] = x > MB_OMAX(MB_O_SND) ? MB_SND_DEF : x;
-    x = (st->rw[0] >> (MP_KEY_BITS + MP_SND_BITS) ^ MB_SND_X) & 511u;
-    st->ov[MB_O_SND + 1u] = x > MB_OMAX(MB_O_SND) ? MB_SND_DEF : x;
+    mb_sndr(st);
     if (st->off >= n) st->off = n - 1u;
     if (!st->sv || patch != st->cpatch)
         st->play = 0u;                  /* first load of a patch: playback starts again at step 1 */
@@ -720,12 +742,15 @@ static void mb_load(volatile MbState *st, uint32_t patch)
     st->sv = 1u;
 }
 
-/* SOUND1 / SOUND2 into words w (part 0, bits 4..21, XOR MB_SND_X). */
+/* The sounds and volumes into words w (part 0, bits 4..21, XOR MB_SND_X). */
 MB_COLD(mb_sndw)
 static void mb_sndw(volatile MbState *st, volatile uint32_t *w)
 {
-    w[0] = (w[0] & ~(0x3FFFFu << MP_KEY_BITS))
-           | ((st->ov[MB_O_SND] ^ MB_SND_X) | (st->ov[MB_O_SND + 1u] ^ MB_SND_X) << MP_SND_BITS) << MP_KEY_BITS;
+    uint32_t t, v = 0u, wd = st->wide;
+#pragma UNROLL(1)
+    for (t = 0u; t < MB_NTRK; t++)
+        v |= ((st->ov[MB_O_SND + 2u * t] | (st->ov[MB_O_VOL + 2u * t] >> wd) << (6u + wd)) ^ MB_SND_X(t)) << (t * MP_SND_BITS);
+    w[0] = (w[0] & ~(0x3FFFFu << MP_KEY_BITS)) | v << MP_KEY_BITS;
 }
 
 /* Write the packer's words into the chain's parts (only changed columns;
@@ -827,7 +852,7 @@ MB_COLD(mb_slist)
 static void mb_slist(volatile MbState *st, uint32_t d3, uint32_t me, uint32_t s, uint32_t last)
 {
     uint32_t dd = d3 - 12u * me, a, p, q, t, sn = 0u, w, hb, n = 0u, i, e, chg = 0u, pl = 0u, d, bc = 0u,
-             m = ~(1u << s), snp = 0u;
+             m = ~(1u << s), snp = 0u, nw = 4u;
     a = s == me ? 0u : fi_at_slot(dd, 0u, s);  /* dd: slot 0's descriptor */
     hb = a ? ((const FiHdr *)(uintptr_t)a)->hb : st->fihb[s];
     e = a && (st->fiok >> s & 1u) && hb != st->fihb[s];    /* live */
@@ -846,6 +871,8 @@ static void mb_slist(volatile MbState *st, uint32_t d3, uint32_t me, uint32_t s,
                 w &= 0xFFFFFFu;
                 if (w == FI_ITEM(FI_CHANNELS, 1u, 4u))
                     bc = *(const uint32_t *)(uintptr_t)(p + 4u);
+                else if (w == FI_ITEM(FI_DATA, 0u, 4u))
+                    pl = 1u;                /* the short form: the same nine knobs, no entries */
                 else if (w == FI_ITEM(FI_DATA, 9u, 4u)) {
                     pl = 1u;
 #pragma UNROLL(1)
@@ -856,6 +883,8 @@ static void mb_slist(volatile MbState *st, uint32_t d3, uint32_t me, uint32_t s,
                 } else if (t == FI_SOUNDS) {
                     n = w >> 8 & 255u;
                     if (n > MB_MAXSND) n = MB_MAXSND;
+                    nw = w >> 16 & 255u;    /* entry bytes: 4 (kind + name), 3 or 2 (name characters only) */
+                    if (nw < 2u || nw > 4u) n = 0u;
                     snp = p;
                 }
             }
@@ -870,23 +899,36 @@ static void mb_slist(volatile MbState *st, uint32_t d3, uint32_t me, uint32_t s,
     st->dpl = (st->dpl & m) | (pl & ~i) << s;
     st->dkp = (st->dkp & m) | (pl & i) << s;
     st->usr = (st->usr & m) | (sn >> FI_USER & 1u) << s;
-    if (snp && (!st->sns || s < st->sns)) {    /* the first slot's sound list */
+    if (snp && (!st->sns || s < st->sns)
+        && (hb = ((const FiHdr *)(uintptr_t)a)->sum ^ s) != st->snk) {  /* the first slot's sound list, only when
+                                         * its block changed (the copy cost ~15-25 % of a call at every poll) */
         st->sns = s + 1u;
+        st->snk = hb;
 #pragma UNROLL(1)
-        for (i = 0u; i < n; i++) {      /* 4-byte entries (fxinfo v1): words; mb_text checks the characters */
-            e = *(const uint32_t *)(uintptr_t)(snp + 4u + 4u * i);
+        for (i = 0u; i < n; i++) {      /* entries of 2, 3 or 4 bytes as words (width 4: the kind in byte 0; else the name
+                                         * only, shifted up): mb_text checks the characters */
+            e = 0u;
+#pragma UNROLL(1)
+            for (d = 0u; d < nw; d++) e |= (uint32_t)*(const volatile uint8_t *)(uintptr_t)(snp + 4u + nw * i + d) << 8 * d;
+            if (nw < 4u) e <<= 8;
             if (e != st->snm[i]) chg = 1u;
             st->snm[i] = e;
         }
     } else if (!snp && st->sns == s + 1u) {    /* its list gone */
         st->sns = 0u;
+        st->snk = 0u;
         n = 0u;
     } else
         n = st->src;
     if (n != st->src) chg = 1u;
     st->src = n;
+    if ((n > 63u) != st->wide) {        /* the sound fields split again (the list's size is known now) */
+        st->wide = n > 63u;
+        mb_sndr(st);
+        chg = 1u;
+    }
     if (last) st->psent[0] = st->psent[1] = ~0u;    /* the SOUNDs again (the source may have restarted) */
-    if (chg && !st->mode && MB_ISSND(st->opt)) {
+    if (chg && !st->mode && MB_ISSV(st->opt)) {
         st->mode = MB_RESET;
         st->posts = ZM_POSTS;
         st->postWait = 0u;
@@ -899,7 +941,10 @@ MB_COLD(mb_store)
 static void mb_store(volatile MbState *st, const ZmFw *t, uint32_t me, uint32_t d3)
 {
     uint32_t t0 = TSCL, i, x, same, patch;
-    if (t0 - st->last > MB_AWAY_CYC) st->sv = 0u;   /* away (ctx[3] may have been lent out): load again */
+    if (t0 - st->last > MB_AWAY_CYC) {  /* away (ctx[3] may have been lent out): load again, the sound list too */
+        st->sv = 0u;
+        st->snk = 0u;
+    }
     st->last = t0;
     x = st->sv && !st->settle ? MB_POLL : MB_POLLF;
     i = t->slots < MB_NSLOT ? t->slots : MB_NSLOT;
@@ -1104,8 +1149,10 @@ void Fx_SFX_MeloBox(unsigned int *ctx)
         /* MENU: the option knob 2 shows in the patch (the load's jump keeps it);
          * options at 0: TEMPO Pedal, LENGTH 16 steps, GRID 1/16 */
         st->opt = mode ? MB_O_TEMPO : r2 >= MB_NOPT ? MB_NOPT - 1u : r2;
-        st->ov[MB_O_SND] = MB_SND_DEF;  /* PB at 50, both tracks */
-        st->ov[MB_O_SND + 1u] = MB_SND_DEF;
+        st->ov[MB_O_SND] = 1u;              /* sound 1 and 3 at step 4 (63 %), as an empty part reads */
+        st->ov[MB_O_VOL] = 4u;
+        st->ov[MB_O_SND + 2u] = 3u;
+        st->ov[MB_O_VOL + 2u] = 4u;
         st->off = r3 < 16u ? r3 : 15u;
         if (MB_TRACK(mode)) st->grid[mode - 1u][st->off] = (uint8_t)r2;   /* knob 2's patch value: its step's */
         st->mode = mode ? mode : MB_RESET;    /* MENU: the knobs jump to its values below */
@@ -1303,12 +1350,11 @@ void Fx_SFX_MeloBox(unsigned int *ctx)
             st->k3 = r3;
             x = mb_o3(st, st->opt, 1u);
             if (r3 < x) x = r3;
-            x += st->ov[st->opt] - mb_o3(st, st->opt, 0u);  /* no SndBank: the sound part stays */
             st->ov[st->opt] = x;
             n = 16u << st->ov[MB_O_LEN];
             if (st->off >= n) st->off = n - 1u;
 #ifndef MB_SELFTEST
-            if (MB_ISSND(st->opt)) st->snd = 1u;  /* written straight into the own part */
+            if (MB_ISSV(st->opt)) st->snd = 1u;   /* written straight into the own part */
             else if (st->opt == MB_O_CLEAR) {     /* YES starts the countdown, NO stops it */
                 st->ov[MB_O_CLEAR] = 0u;          /* (a jump to CLEAR: NO) */
                 st->cdone = 0u;
@@ -1627,7 +1673,7 @@ void Fx_SFX_MeloBox(unsigned int *ctx)
             for (t = 0u; t < MB_NTRK; t++)
                 if (st->bch >> t & 1u) {
                     st->vgate[t] = 0u;  /* played on the bus: its own voice stops */
-                    if (st->psent[t] != st->ov[MB_O_SND + t]) mb_pcc(st, t);   /* SOUND before the note */
+                    if (st->psent[t] != mb_sv(st, t)) mb_pcc(st, t);   /* SOUND before the note */
                 }
             /* DrumBox: our position, a flip at each quarter (4 16ths, 2 8ths) */
             MB_DRUMS(!((st->ov[MB_O_GRID] ? st->step << 1 : st->step) & 3u));
@@ -1732,7 +1778,7 @@ static int mb_text(uint32_t k, uint32_t v, char *s)
     const volatile MbState *st = mb_g;
     const volatile unsigned char *nm = (const volatile unsigned char *)&ZM_DESC[12u * 3u];
     const char *p;
-    uint32_t menu = st && st->mode == 0u, o, x, lv = MB_LEVELS, d = 0u;
+    uint32_t menu = st && st->mode == 0u, o, x, d = 0u;
     int n = 0;
     if (k == MB_MODE) p = mb_str(MB_S_MODE + (v < MB_INFO ? v : MB_INFO));
     else if ((st && st->mode == MB_INFO) || (k == MB_EDIT && !menu)) {
@@ -1753,8 +1799,8 @@ static int mb_text(uint32_t k, uint32_t v, char *s)
         o = st->opt < MB_NOPT ? st->opt : MB_NOPT - 1u;
         x = mb_o3(st, o, 1u);
         if (v > x) v = x;
-        if (o == MB_O_TEMPO && v) {     /* the BPM, 40..250 */
-            v += 39u;
+        if ((o == MB_O_TEMPO && v) || (o == MB_O_VOL || o == MB_O_VOL + 2u)) {     /* the BPM, 40..250; VOL1 / VOL2: 13 25 .. 100 */
+            v = o == MB_O_TEMPO ? v + 39u : (25u * v + 26u) >> 1;
             if (v >= 100u) {
                 o = v >= 200u ? 2u : 1u;
                 s[n++] = (char)('0' + o);
@@ -1769,15 +1815,14 @@ static int mb_text(uint32_t k, uint32_t v, char *s)
         if (o == MB_O_CLEAR) {          /* NO / YES / YES 5 .. YES 1 / DONE */
             p = mb_str(MB_S_NO + (v ? 1u : st->cdone ? 2u : 0u));
             if (v) d = st->clr;
-        } else if (MB_OWNSND(st, o)) {  /* no sound list: the own voice, knob 3 = the level */
-            lv = v;
-            p = mb_str(MB_S_SAW);
-        } else if (MB_ISSND(o)) {       /* sound value: the list's name, level */
-            lv = mb_lvl(v);
-            x = st->snm[(v * 205u) >> 12] >> 8; /* v / 20, exact below 1024 */
+        } else if (MB_ISSND(o)) {       /* sound code: None, the list's name, "Saw" (no list) */
+            p = mb_str(v ? MB_S_SAW : MB_S_NONE);
+            if (v && v <= st->src) {
+                x = st->snm[v - 1u] >> 8;
 #pragma UNROLL(1)
-            for (; (x & 255u) >= 0x20u && (x & 255u) <= 0x7Eu; x >>= 8) s[n++] = (char)x;
-            p = 0;
+                for (; (x & 255u) >= 0x20u && (x & 255u) <= 0x7Eu; x >>= 8) s[n++] = (char)x;
+                p = 0;
+            }
         } else
             p = o == MB_O_TEMPO ? mb_str(MB_S_PEDAL) : mb_str(MB_VBASE(o) + v);
     } else p = mb_str(MB_S_SCRLL);
@@ -1785,11 +1830,6 @@ static int mb_text(uint32_t k, uint32_t v, char *s)
     for (; p && n < 7 && p[n]; n++) s[n] = p[n];
     if (k == MB_MODE && (v == 1u || v == 2u) && st && !(st->off & 3u))
         s[4] = 0x19;                    /* TRK1 / TRK2 (padded to 5 chars): the mark on steps 1, 5, 9, .. */
-    if (lv < MB_LEVELS) {               /* SOUND: ":" + the level x 5, two digits ("EP:70") */
-        s[n++] = ':';
-        s[n++] = (char)('0' + (lv >> 1));
-        s[n++] = (lv & 1u) ? '5' : '0';
-    }
     if (d) {                            /* CLEAR counting down: " 5" .. " 1" */
         s[n++] = ' ';
         s[n++] = (char)('0' + d);

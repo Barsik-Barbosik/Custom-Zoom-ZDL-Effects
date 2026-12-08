@@ -70,8 +70,15 @@ class Voice:
         self.bp = 0.0
         self.att = 1.0
         self.bk = 0                                 # engine.py: sample in the block
+        self.nz, self.nl = 1, 0.0                   # engine.py noise: generator, low-pass state
+        self.vel = 1.0                              # engine.py: velocity 0..1 and what a note derives from it
+        self.vsl = self.vsb = self.dk = 1.0
+        self.bq = 0.0
+        self.reg = 0
+        self.tp = 1e9                               # transient one-shot position (none until a note)
 
-    def trigger(self, f: float, length: int):
+    def trigger(self, f: float, length: int, vel: float = 1.0):
+        self.vel = vel
         self.on = True
         self.f = f * (1.0 / SR)
         self.gate = length

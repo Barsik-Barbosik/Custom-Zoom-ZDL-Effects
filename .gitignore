@@ -12,6 +12,7 @@ __pycache__/
 *.pyc
 src/drumbox/preview/
 src/songbox/preview/
+src/sndbank2/preview/
 
 # IDE
 .idea/

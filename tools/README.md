@@ -114,12 +114,18 @@ All four only read; they keep unsaved edits.
 - `status` prints a status value (editor mode `50`, then request `16`);
   `5` on a B1Xon, its meaning is unknown.
 
-### Untested: `tuner`, `sendpatch`
+### Untested: `tuner`, `sendpatch`, `name`, `level`
 
 Never run on our pedals yet. Both come from SysExTones/g1on, a 2017 tool for
 the original G1on (device 0x63, fw 1.21). Save the current patch first.
 
-- `tuner on|off` sends MIDI CC 74 (64 = on, 0 = off) on channel 1, with an
+- `name "TEXT"` (up to 10 characters, A-Z a-z 0-9 space) and `level N`
+  (0..16383) edit the current patch live, not saved (`50` + `31 05 pos char 00`
+  per character, `31 06 00 lo hi`). They come from Ziddle's `protocol.txt`
+  (`ziddle-1795513829`, rows `classic-name-g1` / `classic-level-g1`, qualified
+  for g1on-1.21); our OS handler is not read. Read back with `patch`.
+- `tuner on|off` sends MIDI CC 74 (64 = on, 0 = off; Ziddle lists 0x41 for
+  "on", try it if 0x40 does nothing) on channel 1, with an
   identity request before "on" and after "off", as the original tool does.
 - `sendpatch FILE --yes` sends a whole patch to the edit buffer (`28` + the
   128 packed bytes, the format of the `29` reply). FILE is a `patch -o` or

@@ -55,22 +55,25 @@ if "--rhythms" in sys.argv:                              # test builds: only the
 import proto  # noqa: E402  (patterns + note increments)
 import sets  # noqa: E402  (instrument sets, instruments/)
 
-NSND = 25                       # Bass / Keys: sounds of the sound list (songbox.c SS_NSND; values 0..499 = 9 bits)
-LEVELS = 20                     # value = sound * LEVELS + level (00..95 shown, 50 = x1)
-# defaults in SndBank's sound order (0 PB, 1 Tr, 2 OJ, 3 OR, 4 EP, 5 Mr, 6 Kl, 7 Sy, 8 Pk): PB:70, OJ:70
-BASS_DEFAULT = 0 * LEVELS + 14
-KEYS_DEFAULT = 2 * LEVELS + 14
+NSND = 25                       # Bass / Keys: sounds of a 4 B sound list (songbox.c SS_NSND)
+# Bass / Keys value (9 bits): code 0 None, 1.. the list's sounds; up to 63 sounds: code 6 bits | volume << 6
+# (3 bits, 8 steps), more: code 7 bits | volume << 7 (2 bits). The default keeps bit 6 clear and bit 8 set: the
+# same sound in both splits, volume step 4 (63 %) or 5 (75 %)
+SMAX = 100                      # the Rhythm knob's descriptor max (the run-time max follows the sound list)
+# defaults in SndBank's sound order (0 PB, 1 Tr, 2 OJ, 3 OR, 4 EP, 5 Mr, 6 Kl, 7 Sy, 8 Pk): PB, OJ
+BASS_DEFAULT = (0 + 1) | 4 << 6
+KEYS_DEFAULT = (2 + 1) | 4 << 6
 
 KNOBS = [  # name, max, default (knobs 4-9: the settings, stored in Data knobs; max = the MENU value's)
     ("Bar", 129, 1),  # 129: STATUS after 128 bars
-    ("Chord", 26, 0), ("Rhthm", NSND * LEVELS - 1, 0),  # Chord: END, 24 chords, Drums, Rest; Rhthm: run-time max
+    ("Chord", 26, 0), ("Rhthm", SMAX, 0),  # Chord: END, 24 chords, Drums, Rest; Rhthm: run-time max
                                                         # (2 on bars, a setting's on MENU); a store knob, so
                                                         # no range law limits it
     ("Rhy1", len(PATTERNS), DEFAULTS["Rhy1"]), ("Rhy2", len(PATTERNS), DEFAULTS["Rhy2"]),
     ("Rhy3", len(PATTERNS), DEFAULTS["Rhy3"]),           # 0 Randm, 1.. patterns (patterns.json)
     ("Tempo", 211, 0),  # 0 Pedal (default), 1..211 = 40..250 BPM (max 211: APanDLY law, unclamped)
-    ("Bass", NSND * LEVELS - 1, BASS_DEFAULT),  # sound * LEVELS + level (MENU values; the run-time
-    ("Keys", NSND * LEVELS - 1, KEYS_DEFAULT),  # max follows the sound list)
+    ("Bass", 511, BASS_DEFAULT),  # sound code | volume (the MENU value: the sound code; the run-time
+    ("Keys", 511, KEYS_DEFAULT),  # max follows the sound list)
 ]
 
 
@@ -347,7 +350,7 @@ def main() -> None:
         params=params_from_manifest(params),
         obj_path=obj,
         output_path=out_zdl,
-        fxid_version=b"1.17",
+        fxid_version=b"1.18",
         flags_byte=1,
         screen_image=make_screen(),
         # ~16 % mean per call (probe), peaks ~45 %; chain budget 210 ~ the whole DSP; --cost N: heavy patch tests

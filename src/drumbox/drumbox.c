@@ -1460,10 +1460,20 @@ void DB_AUDIO_FUNC(unsigned int *ctx)
             idx = st->vIdx[v];
             g = st->vGain[v];
             stp = st->vStep[v];
-            for (q = pq; q < i && rem > 0; q++) {
-                st->mix[q] += ((float)cache[idx++] - DB_CACHE_OFS) * g;
-                rem--;
-                if (stp != 0.0f) {
+            if (stp == 0.0f) {  /* steady gain: a plain loop (pipelines), the same sums */
+                const int16_t *restrict c = &cache[idx];
+                float *restrict m = &st->mix[pq];
+                int n = i - pq;
+                if (n > rem) n = rem;
+                #pragma MUST_ITERATE(0, 8)
+                for (q = 0; q < n; q++)
+                    m[q] += ((float)c[q] - DB_CACHE_OFS) * g;
+                idx += n;
+                rem -= n;
+            } else {            /* fading (choked / retriggered) */
+                for (q = pq; q < i && rem > 0; q++) {
+                    st->mix[q] += ((float)cache[idx++] - DB_CACHE_OFS) * g;
+                    rem--;
                     g += stp;
                     if (g <= 0.0f) rem = 0;
                 }

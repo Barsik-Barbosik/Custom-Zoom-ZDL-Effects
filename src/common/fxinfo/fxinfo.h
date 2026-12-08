@@ -10,8 +10,10 @@
  * FI_TOP bytes (end rounded down to 8; those bytes are midibus' port
  * place, used or not): a 16-B header (FiHdr) at end - FI_TOP - FI_HDR,
  * the record (its length in the header) directly below the header. The
- * header and the record together take at most FI_AREA bytes; a publishing
- * host keeps them (and the FI_TOP bytes) free.
+ * header and the record together take at most the publisher's own FI_AREA
+ * bytes (its choice; a bigger record needs a bigger FI_AREA in that effect
+ * only); a publishing host keeps them (and the FI_TOP bytes) free. Readers
+ * accept records up to FI_MAXREC whatever their own FI_AREA is.
  *
  * Record: items one after another, each a word FI_ITEM(type, count,
  * width) followed by count entries of width bytes (padded to 4 bytes at
@@ -44,8 +46,10 @@
 #define FI_VERSION 1u
 #define FI_TOP     128u                 /* bytes above the header (midibus' port place) */
 #define FI_HDR     16u                  /* header bytes */
-#define FI_AREA    256u                 /* header + record, at most */
-#define FI_MAXREC  (FI_AREA - FI_HDR)   /* record bytes, at most */
+#ifndef FI_AREA                         /* an effect that publishes a bigger record defines it before the include */
+#define FI_AREA    256u                 /* own header + record: the bytes this effect keeps free below its info block */
+#endif
+#define FI_MAXREC  1008u                /* reader: the longest record accepted (any publisher's FI_AREA - FI_HDR fits) */
 #define FI_PUB     128u                 /* writer: calls between publishes, at most */
 #define FI_LOOK    256u                 /* reader: calls between looks, at least */
 #define FI_MINLEN  0x1000u              /* plausible area: 4 KB .. 2 MB in DDR */
@@ -62,7 +66,9 @@
 #define FI_DATA     4u                  /* storage knobs other effects may write (Floppy, SndBank; MelodyBox reads it),
                                          * width 4: byte 0 knob 1..9, byte 1 the patch field's bits,
                                          * byte 2 low bits the publisher keeps (others leave them),
-                                         * byte 3 flags (0) */
+                                         * byte 3 flags (0). Count 0 = the short form: the nine knobs at
+                                         * the Floppy widths (13 13 13 8 8 8 8 27 8), no entries (SndBank2:
+                                         * its record has no room for the 36 entry bytes) */
 #define FI_DATA4(knob, bits, keep) ((uint32_t)(knob) | (uint32_t)(bits) << 8 | (uint32_t)(keep) << 16)
 /* type 5: retired (a sound source's paired sender slot): senders keep to
  * their own MIDI channels instead (midibus README) */
@@ -111,7 +117,7 @@ static inline uint32_t fi_publish(const unsigned int *ctx, const uint32_t *rec, 
     uint32_t a = FI_OWN_HDR((uint32_t)ctx[3]), meta, sum, same, i;
     volatile FiHdr *h;
     volatile uint32_t *r;
-    if (!a || n > FI_MAXREC / 4u) return 0u;
+    if (!a || n > (FI_AREA - FI_HDR) / 4u) return 0u;
     h = (volatile FiHdr *)(uintptr_t)a;
     r = (volatile uint32_t *)(uintptr_t)(a - 4u * n);
     meta = FI_VERSION | ((uint32_t)ctx[0] & 255u) << 8 | (4u * n) << 16;

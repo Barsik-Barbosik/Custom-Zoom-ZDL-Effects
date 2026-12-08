@@ -265,3 +265,20 @@ result: one was 64 B larger, a bitmask variant was 32 B larger, and a
 streamlined scan measured the same allocation. They were reverted. Moving
 `ss_end` out of line shifted 32 B from `.audio` to `.text` but did not change
 the allocation, so it too was reverted.
+
+### Struct field order and a volatile pointer (SongBox)
+
+Two changes measured on the 2026-12-08 SongBox build (alloc 30,152 -> 29,960
+with both, 192 B; the 30,104-B limit then holds with 144 B to spare):
+
+| Change | Effect |
+|---|---:|
+| Put the 16 most used `SsState` fields in the first words of the struct, before the large `ZmStream` member | 128 B (`.text` -192, `.audio` +64) |
+| Read the state in `ss_text` through a plain `const SsState *`, not `const volatile` | 32 B |
+
+`LDW` / `STW` reach a word offset up to 31 from the base register with a short
+encoding. A big member at the start of a state struct pushes every later field
+beyond that, so each access needs a longer form. Order fields by use, hot ones
+first, and keep the number of words in front of the later 8-byte pairs even.
+The rest was rounding in 32-B fetch packets: the same edit can change the total
+by +-32..128 B, so always measure.

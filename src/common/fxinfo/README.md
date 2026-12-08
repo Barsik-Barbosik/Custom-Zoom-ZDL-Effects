@@ -36,8 +36,11 @@ With `end` rounded down to 8:
 | `end - 144` .. `end - 128` | info header (16 bytes) |
 | below the header | the record (its length in the header) |
 
-The header and the record together take at most 256 bytes. A publishing
-effect keeps the last 384 bytes of its area free.
+The header and the record together take what the publisher reserves (its own
+choice, 256 bytes unless its record is longer). A publishing effect keeps the
+last 128 bytes (the MIDI port place) plus that reservation of its area free.
+A record is at most 1008 bytes; readers accept any length up to that, whatever
+they reserve for themselves.
 
 ## Header
 
@@ -46,7 +49,7 @@ All words are 32-bit little-endian.
 | Offset | Field | Meaning |
 |---|---|---|
 | +0 | magic | 0x4F464E49 ("INFO" in memory), written last |
-| +4 | meta | bits 0-7 version (1), bits 8-15 own slot number, bits 16-31 record length in bytes (a multiple of 4, at most 240) |
+| +4 | meta | bits 0-7 version (1), bits 8-15 own slot number, bits 16-31 record length in bytes (a multiple of 4, at most 1008) |
 | +8 | sum | meta + all record words (wrapping 32-bit sum) |
 | +12 | heartbeat | +1 at every publish |
 
@@ -70,7 +73,7 @@ and MelodyBox; read by SongBox and MelodyBox to find their storage):
 
 | Type | Name | Entries |
 |---|---|---|
-| 4 | data | width 4, one per storage knob other effects may write: byte 0 knob (1-9), byte 1 the patch field's bits, byte 2 low bits the publisher keeps (its own settings; others leave them as read), byte 3 flags (0) |
+| 4 | data | width 4, one per storage knob other effects may write: byte 0 knob (1-9), byte 1 the patch field's bits, byte 2 low bits the publisher keeps (its own settings; others leave them as read), byte 3 flags (0). Short form (SndBank2, whose record has no room for 9 entries): count 0, the item word only = the nine knobs at the Floppy widths 13 13 13 8 8 8 8 27 8 |
 | 5 | (retired) | was: the sender slot a sound source plays. A sound source now plays every sender; senders keep to their own MIDI channels (midibus README) |
 | 6 | user | count 0 (the item word only): the publisher stores its data in the storage after it. A storage user uses every block with a data item in its owner range: the slots after it up to the next slot whose live block has a user item, wrapping from the last slot to slot 1 |
 
