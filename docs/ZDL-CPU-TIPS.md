@@ -285,3 +285,23 @@ down, not only the peaks.
 - An overloaded chain also starved the pedal's USB: the pedal stopped
   answering SysEx three times in an afternoon. End a measuring run on a
   patch with stock effects only.
+
+## 10. A game with a live screen (ZoomTris)
+
+Measured offline with the C674x emulator bench (`c6xzdl`, L1 emptied before every call), from
+47.9 % of a call (worst call 244 %) to 18.7 % (worst 55 %):
+
+- **The cost was in loops that cl6x could not pipeline** ("contains control code"): a 138-step pitch
+  search that ran a reciprocal at every step (35 % of a call). Refining only at local minima, ending
+  at the first match and skipping the search under the gate gave 9 %, same output.
+- **Branch-free sound loop** (`x -= (float)(x >= 1.0f)`, blep terms picked by 0 / 1, one check pass for
+  the clip): 6.3 -> 3.2 %, bit-identical. Branches cost their delay slots even when not taken.
+- **Draw only what changed:** the frame keeps its pixels, so a screen of boxes, numbers and a board
+  redraws one unit a call and only the units whose data changed; an unchanged frame is not drawn,
+  encoded or published. The game's own clock replaces the frame loop. A fill that tests its mode per byte
+  cost 78 % of a call for two panels, per band 45 %.
+- Split any one-off draw (screen entry, title) into units of <= ~50 % of a call.
+- Skip the tracker while the picture is hidden and nothing is learned (47 -> 8 %).
+- A bench has no OS: anything the OS throttles (here the frame rate) has to be modelled, or the numbers
+  are off by 5x. Per-call cycle logs (a TSCL difference written into spare output samples) show which
+  call is the worst; means alone hid a 244 % call.

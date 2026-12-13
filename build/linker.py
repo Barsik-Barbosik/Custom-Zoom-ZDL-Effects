@@ -63,7 +63,8 @@ means byte-identical output to repeat98's):
   * An .obj may declare `extern unsigned int _<audio>_Info[]`: it resolves
     to effectTypeImageInfo (from themanro's linker), for effects that point
     the cover pointer (word 5) at pictures they draw. Likewise
-    `_<audio>_Desc[]` resolves to the descriptor table.
+    `_<audio>_Desc[]` resolves to the descriptor table, and
+    `_<audio>_Pic[]` to the static cover picture.
   * LinkerConfig.dsp_cost (as in themanro's linker): the float at the name
     entry's +0x28, the effect's DSP cost. The firmware sums it over the
     patch and refuses a chain past its budget (G1on OS: 210; MS-70CDR
@@ -1590,6 +1591,11 @@ def link(cfg: LinkerConfig) -> None:
     desc_sym_name = f"_{cfg.audio_func_name}_Desc"
     if desc_sym_name in undefined:
         sym_addr[undefined[desc_sym_name]] = DESC_VA
+    # The static cover picture (imageInfo word 5 as loaded), for effects that
+    # draw their own pictures and put the cover back afterwards.
+    pic_sym_name = f"_{cfg.audio_func_name}_Pic"
+    if pic_sym_name in undefined:
+        sym_addr[undefined[pic_sym_name]] = PIC_VA
 
     # (TI run-time helpers are refused above: no divf, push / pop_rts or
     # call stub for the .obj.)

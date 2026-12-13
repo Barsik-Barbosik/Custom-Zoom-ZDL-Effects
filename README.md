@@ -9,6 +9,7 @@ Custom effects (ZDL) for Zoom pedals of the MultiStomp / G1on / B1on family.
 | [DrumBox](src/drumbox/README.md) | <a href="src/drumbox/README.md"><img src="src/drumbox/screen.png" width="192" height="128" alt="DrumBox on the pedal's screen"></a> | SFX | Drum machine: 150 beats, 150 fills, 22 kits, songs of two sections | [Video](https://www.youtube.com/watch?v=9CBZu1qY9KA "DrumBox: a custom drum machine effect for Zoom pedals that load ZDL effects")                                                                                                   | [Releases](../../releases) |
 | [SongBox](src/songbox/README.md) | <a href="src/songbox/README.md"><img src="src/songbox/screen.png" width="192" height="128" alt="SongBox on the pedal's screen"></a> | SFX | Chord song sequencer: songs of up to 128 bars written on the pedal, two organs, electric piano, marimba, kalimba, synth and pluck chords with five basses, each part with its own level, drives DrumBox. Needs Floppy | [Video](https://www.youtube.com/watch?v=gUxR2dt5vnY "SongBox + MelodyBox + DrumBox playing together on one pedal")                                                                                                                   | [Releases](../../releases) |
 | [MelodyBox](src/melodybox/README.md) | <a href="src/melodybox/README.md"><img src="src/melodybox/screen.png" width="192" height="128" alt="MelodyBox on the pedal's screen"></a> | SFX | Note sequencer: two tracks of up to 128 steps written on the pedal, played through SndBank (or a simple built-in voice without it); follows SongBox's clock; two MelodyBoxes in one patch play in sync (4 tracks) | [Video](https://www.youtube.com/watch?v=gUxR2dt5vnY "SongBox + MelodyBox + DrumBox playing together on one pedal")<br>[Video2](https://www.youtube.com/watch?v=wytX672rLx0 "Demo: MelodyBox + MelodyBox") | [Releases](../../releases) |
+| [ZoomTris](src/zoomtris/README.md) | <a href="src/zoomtris/README.md"><img src="src/zoomtris/screen.png" width="192" height="128" alt="ZoomTris on the pedal's screen"></a> | SFX | Falling-block game on the pedal's screen, played with the guitar: four notes move and turn the pieces; chiptune tune, bass and drums | — | [Releases](../../releases) |
 | [Floppy](src/floppy/README.md) | <a href="src/floppy/README.md"><img src="src/floppy/screen.png" width="192" height="128" alt="Floppy on the pedal's screen"></a> | SFX | Silent storage effect: saves SongBox's song in the patch | —                                                                                                                                                                                                                                    | [Releases](../../releases) |
 | [SndBank](src/sndbank/README.md) | <a href="src/sndbank/README.md"><img src="src/sndbank/screen.png" width="192" height="128" alt="SndBank on the pedal's screen"></a> | SFX | Sound source for MelodyBox and SongBox: 9 sounds (room for up to 25, more to come in updates), 8 shared voices, notes arrive over the MIDI bus; silent on its own. Its 9 Data knobs also store songs and melodies, like a Floppy | —                                                                                                                                                                                                                                    | [Releases](../../releases) |
 
@@ -20,15 +21,15 @@ More effects will follow.
 
 These pedals use the ZDL effect format (`.ZDL` files):
 
-| Pedal | Firmware | DrumBox | SongBox + Floppy | MeloBox + SndBank | AutoKnob | AutoKnob 2 |
-|---|----------|---|---|---|---|---|
-| Zoom G1Xon | 1.21     | **Works** | **Works** | Untested | Untested | Untested |
-| Zoom G1on | 1.21     | Untested | Untested | Untested | Untested | Untested |
-| Zoom B1on | 1.30     | Untested | Untested | Untested | Untested | Untested |
-| Zoom B1Xon | 1.30     | **Works** | **Works** | **Works** | **Works** | **Works** |
-| Zoom MS-70CDR | 2.10     | **Works** (tested by a user) | Untested | Untested | Untested | Untested |
-| Zoom MS-50G | 3.10     | Untested | Untested | Untested | Untested | Untested |
-| Zoom MS-60B | 2.10     | Untested | Untested | Untested | Untested | Untested |
+| Pedal | Firmware | DrumBox | SongBox + Floppy | MeloBox + SndBank | AutoKnob | AutoKnob 2 | ZoomTris |
+|---|----------|---|---|---|---|---|---|
+| Zoom G1Xon | 1.21     | **Works** | **Works** | Untested | Untested | Untested | Untested |
+| Zoom G1on | 1.21     | Untested | Untested | Untested | Untested | Untested | Untested |
+| Zoom B1on | 1.30     | Untested | Untested | Untested | Untested | Untested | Untested |
+| Zoom B1Xon | 1.30     | **Works** | **Works** | **Works** | **Works** | **Works** | **Works** |
+| Zoom MS-70CDR | 2.10     | **Works** (tested by a user) | Untested | Untested | Untested | Untested | Untested |
+| Zoom MS-50G | 3.10     | Untested | Untested | Untested | Untested | Untested | Untested |
+| Zoom MS-60B | 2.10     | Untested | Untested | Untested | Untested | Untested | Untested |
 
 Not supported: the newer pedals that use `.ZD2` effects instead of ZDL
 (MS-50G+, MS-60B+, MS-70CDR+, G1Four / G1XFour, B1Four / B1XFour,
@@ -85,6 +86,8 @@ Each effect has its own `build.py`; see its README for the commands.
 | `src/autoknob2/` | AutoKnob 2: two LFOs, knob menu and knob driver (`autoknob.c`), build script |
 | `src/melodybox/` | MelodyBox: DSP and note sequencer (`melodybox.c`), melody packer (`packer/`), build script |
 | `src/sndbank/` | SndBank: the sound source for MelodyBox and SongBox (`sndbank.c`), build script |
+| `src/zoomtris/` | ZoomTris: the falling-block game (`zoomtris.c`), build script |
+| `src/common/gamepad/` | gamepad: the guitar as a game controller (pitch tracker, note-to-button map) and the live screen (`gamepad.h`), described in its [README](src/common/gamepad/README.md); tested on the B1Xon only |
 | `src/common/zmenu/` | zmenu: C library for knob menus and data saved through Floppy (`zmenu.h`), layout generator (`zmenu_gen.py`) |
 | `src/common/midibus/` | midibus: C library for MIDI messages between ZDL effects in one chain (`midibus.h`), port layout, rules and cost in its [README](src/common/midibus/README.md); tested on the B1Xon only |
 | `src/common/fxinfo/` | fxinfo: an info block an effect publishes for the other effects in the chain (SndBank's sound names for MelodyBox; `fxinfo.h`), layout and rules in its [README](src/common/fxinfo/README.md); tested on the B1Xon only |

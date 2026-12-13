@@ -282,3 +282,32 @@ beyond that, so each access needs a longer form. Order fields by use, hot ones
 first, and keep the number of words in front of the later 8-byte pairs even.
 The rest was rounding in 32-B fetch packets: the same edit can change the total
 by +-32..128 B, so always measure.
+
+### Constant tables in one struct (ZoomTris, 2026-12-13)
+
+ZoomTris grew from 20,446 B (5 blocks, 4 B spare) to 21,350 B with a drum
+track, a bass fill and a soft-drop clamp, and went back to **20,054 B** with
+eight edits (no sound or picture change; works on the B1Xon). Most of the
+saving was relocations, not code: each use site of a `static const` table
+costs 8 B of `MVKL` / `MVKH` plus two `.rela.dyn` entries (24 B). The build had
+about 51 such sites (110 relocations) and 46 after.
+
+| Change | Effect |
+|---|---:|
+| 12 tables (shapes, speeds, sound segments, tune, bass, ...) in one `static const struct`; the audio function stores `st->k = &zt_c;` every call, macros like `#define zt_shape (st->k->shape)` keep the use sites; the state layout changes, so bump the state magic | 576 B |
+| One drawing block for 4 score boxes (box index -> x, y, label from one string, value from `(&st->score)[b]`) instead of one call per box | 168 B |
+| Symbols the compiler re-materialised at 7 sites (`_Fx_..._Info`, `_Pic`) read once through volatile locals | 120 B |
+| One out-of-line note-name function in `.text` instead of two inlined copies | 88 B |
+| One `zm_knob` call site in a 6-pass loop instead of 3 inlined copies | 96 B |
+| Cold helper (`zt_move`, 2 sites) out of line; next-unit pick with `_lmbd` instead of a bit-scan loop; 2 unused table rows dropped | 64 + 64 + 32 B |
+
+Not worth it (measured): moving the tune / bass step out of line (+32 in the
+final set), `gp_scr_service` out of line (+104), folding a 4-entry table into
+an 8-entry one (+16), indexed-store drum triggers (0), dropping the drums
+entirely only saves 576 B. A simpler drum voice (per-call decay, raw noise)
+would save 128-160 B more but changes the sound; not done.
+
+Rules of thumb: count relocations first (`Applied N .obj relocations` in the
+build output); a table used at many sites is cheaper inside one struct reached
+through one pointer; a pointer set every call is safe across slot moves.
+Fetch-packet rounding still moves any single edit by +-32 B, so measure.

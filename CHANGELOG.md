@@ -1,5 +1,30 @@
 # Changelog
 
+## release-2026-12-13: ZoomTris 1.0.0
+
+New effect, nothing else changes (the other effects of the earlier
+releases are unchanged). ZDL header: ZoomTris `1.00`, effect id SFX 528.
+
+| File | Size | Flash blocks | DSP cost | sha256 |
+|---|---|---|---|---|
+| `ZoomTris.ZDL` | 20,054 B | 5 | 40 | `a2111f1b41d8ce290f0e208928b91ee136512dbecd8eaee47cd69773414dad57` |
+
+Tested on the B1Xon 1.30; untested on other pedals.
+
+### ZoomTris 1.0.0
+
+- **A falling-block game on the pedal's screen, played with the guitar.**
+  Four notes (default E2, G2, A2, E4) move left, move right, drop and turn
+  the piece; a note can be learnt by turning its knob and playing it.
+- Own look: well with hollow landed cells, SCORE / LINES / NEXT / LEVEL boxes,
+  animations for cleared rows, landing and GAME OVER.
+- Sounds for moves, turns, landings, cleared rows and GAME OVER, plus music
+  while a game runs: Korobeiniki (traditional) as a pulse-wave melody over a
+  triangle bass with a bass fill, and a one-at-a-time chiptune drum track.
+- Knobs: Left, Down, Right, Turn, Level, Input (Mute or Play the guitar).
+- Uses the new [gamepad](src/common/gamepad/README.md) library (pitch tracker,
+  note-to-button map, live screen).
+
 ## release-2026-12-04: MelodyBox 1.1.0, SndBank 1.1.0
 
 Both together (MelodyBox's second-instance channels 5 and 6 need the new
