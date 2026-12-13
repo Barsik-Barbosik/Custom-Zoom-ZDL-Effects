@@ -6,7 +6,7 @@ A falling-block game on the pedal's screen, played with the guitar. Move
 and turn four-cell pieces as they fall into the well; a full row clears.
 Uses the [gamepad](../common/gamepad/README.md) library.
 
-Status: version 1.00; works on a B1Xon (untested on other pedals). SFX, effect id 528.
+Status: version 1.10; works on a B1Xon (untested on other pedals). SFX, effect id 528.
 
 ## How to play
 
@@ -22,6 +22,11 @@ Status: version 1.00; works on a B1Xon (untested on other pedals). SFX, effect i
    - **Turn** = high e string open (E4): turns the piece clockwise, starts a
      game and restarts after GAME OVER. One turn per note: pick the note
      again (or let it stop for ~0.13 s) for the next turn.
+   With **Ctrl** on Pedal the pedal's own arrow buttons play instead of the guitar
+   (LEFT, RIGHT, DOWN as above, UP = turn / start); the pitch tracker is off and
+   the OS ignores those buttons while the game is on screen. HOME and MENU still
+   leave. Works on a B1Xon; the same switch is built in for the MS-70CDR, MS-50G
+   and MS-60B, but **Ctrl: Pedal is untested on MS pedals**.
 3. Holding the Left or Right note repeats the move (after 0.3 s, 5 moves a
    second). Mute the strings between notes; playing the same note again is a
    new press.
@@ -51,7 +56,8 @@ knob pages.
 
 | Knob | Values | Does |
 |---|---|---|
-| Left, Down, Right, Turn | E1..G6, "--" | Each button's note. Turn the knob to pick a note, or turn it and then play the note (within ~4 s, held ~0.3 s): the game learns it and the knob jumps to it. |
+| Ctrl | Notes, Pedal | Notes (default): the guitar plays. Pedal: the pedal's arrow buttons play and the guitar is not listened to (untested on MS pedals). |
+| Left, Right, Down, Turn | E1..G6, "--" | Each button's note. Turn the knob to pick a note, or turn it and then play the note (within ~4 s, held ~0.3 s): the game learns it and the knob jumps to it. |
 | Level | Off, 1..10 | Volume of the game sounds, the tune, the bass and the drums |
 | Input | Play, Mute | Mute (default): the guitar is muted, only the game sounds and the music play. Play: they are added to the guitar. |
 

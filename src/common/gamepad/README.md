@@ -5,7 +5,8 @@ includes `gamepad.h`, and the guitar becomes its controller. Played notes
 are buttons: hold a learned note and its button is held. The game draws on
 the effect's own screen.
 
-Status: works on a B1Xon. First user:
+Status: the guitar and the screen work on a B1Xon; the pedal's buttons
+(`gp_keys.h`) work on a B1Xon too, and their MS tables are untested. First user:
 [ZoomTris](../../zoomtris/README.md).
 
 ## Parts
@@ -14,6 +15,7 @@ Status: works on a B1Xon. First user:
 |---|---|
 | `gp_pitch.h` | Pitch tracker: the note being played (MIDI number with fraction), whether one is played, the level |
 | `gp_map.h` | Bindings note → button (LEFT, RIGHT, A, B by default; define `GP_NBIND` up to 6 for UP / DOWN), learning a note, note names |
+| `gp_keys.h` | The pedal's own buttons (arrows, and with `GPK_CODE 1` ENTER, HOME, MENU, RHYTHM+LOOPER) as game buttons: the OS is stopped from acting on them while the game shows, the state is read from the OS button mask. Arrows proven on the B1Xon (first user ZoomTris); the MS-70CDR / MS-50G / MS-60B tables (`GPK_MS 1`) come from the firmware images only and are untested on a pedal; ENTER, HOME, MENU and RHYTHM+LOOPER are G1on only |
 | `gp_screen.h` | A live picture on the effect's screen (~30 frames/s) |
 | `gp_draw.h` | Clear, fills, boxes, a 3x5 font, numbers |
 
@@ -46,6 +48,17 @@ effect's state in `ctx[3]`, and every audio call:
    (spread over a few calls) and call `gp_scr_submit`.
 
 ZoomTris (`src/zoomtris/zoomtris.c`) does all of this in one audio function.
+
+### The pedal's buttons
+
+`gp_keys_init(&k)` once, then every audio call `gp_keys_run(&k, fw, GPK_ARROWS,
+shown)` (`fw` = `zm_fw_ok()`, `shown` = the effect is on screen) and
+`gp_keys_take(&k, &pressed, &released)` (or `k.held`). The OS stops acting on a
+button only while the game is shown; `gp_keys.h` writes a table word only
+when it holds the known stock value, and gives them back when the effect is
+not shown. Define `GPK_CODE 0` (arrows only, about 400 B smaller) and
+`GPK_MS 1` (the MS tables) before `gamepad.h`. Details and the leftover risk
+(an upload while buttons are taken) are in the header's comment.
 
 ## Controls
 

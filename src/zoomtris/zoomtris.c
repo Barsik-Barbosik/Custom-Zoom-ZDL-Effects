@@ -13,6 +13,10 @@
  * held note that the tracker briefly loses doesn't turn twice), DOWN held =
  * the piece falls a row every ZT_SOFT frames (a new piece waits for DOWN to be let
  * go first). TURN starts a game and restarts after GAME OVER.
+ * The pedal's buttons play too (gp_keys.h, G1on family): the arrow buttons LEFT,
+ * RIGHT, DOWN and UP (= TURN). While the game is on screen the OS ignores
+ * them; the other buttons stay with the OS. Works on the G1on family (B1Xon);
+ * the MS-70CDR / MS-50G / MS-60B tables are untested on a pedal.
  *
  * Sounds: short square-wave blips for move, turn, landing, cleared rows
  * (a longer run for 4 rows or a new level) and GAME OVER, on both channels,
@@ -41,6 +45,8 @@
 #define ZM_MAGIC       0x5A544C31u      /* "ZTL1" (zmenu needs one; no stream used) */
 #define ZM_FLOPPY_FXID 530u             /* zmenu needs it; no Floppy used */
 #include "zmenu.h"
+#define GPK_CODE 0                      /* the arrow buttons only: no code patch, no cache flush */
+#define GPK_MS 1                        /* the arrow tables of the MS-70CDR / MS-50G / MS-60B too (never tried on an MS pedal) */
 #include "gamepad.h"
 #ifdef ZT_CPUPROBE                      /* load meter (build.py --cpuprobe, never in a release) */
 #define CP_FIELD 1                      /* the first Floppy's knob field 1 (13 bits: peak and mean; fields 4-7 are 8 bits) */
@@ -52,14 +58,15 @@ extern unsigned int _Fx_SFX_ZoomTris_Pic[];
 
 #pragma CODE_SECTION(Fx_SFX_ZoomTris, ".audio")
 
-#define ZT_MAGIC    0x5A54413Du         /* "ZTA:"; new value on any state layout change */
+#define ZT_MAGIC    0x5A54413Eu         /* "ZTA:"; new value on any state layout change */
 #define ZT_FXID     528u
 #define ZT_ID       ((7u << 24) | ZT_FXID)  /* own slot record word +4 */
 #define ZT_TOP_FREE 512u                /* arena end kept free (midibus port, fxinfo block) */
 
-#define ZT_K_BIND   0u                  /* knobs, 0-based: 0..3 Left, Down, Right, Turn notes */
-#define ZT_K_SOUND  4u                  /* "Level": the sounds' and the tune's volume */
-#define ZT_K_MUTE   5u                  /* "Input": Play = the guitar is heard, Mute = only the game sounds */
+#define ZT_K_CTRL   0u                  /* knobs, 0-based: "Ctrl": Notes = the guitar plays, Pedal = the pedal's arrow buttons */
+#define ZT_K_BIND   1u                  /* 1..4 Left, Right, Down, Turn notes */
+#define ZT_K_SOUND  5u                  /* "Level": the sounds' and the tune's volume */
+#define ZT_K_MUTE   6u                  /* "Input": Play = the guitar is heard, Mute = only the game sounds */
 #define ZT_SOUND_MAX 10u
 #define ZT_MUS_N    36u                 /* notes in the tune */
 #define ZT_MUS_8TH  1100u               /* calls an eighth note lasts (~0.2 s: quarter = 150) */
@@ -132,6 +139,8 @@ typedef struct {
     float gate;                         /* gate power */
     const struct ZtConst *k;            /* = &zt_c, set every call */
     uint32_t press;                     /* buttons pressed since the last game tick */
+    uint32_t kpress, kheld;             /* pedal buttons: pressed since the last tick, held now (GP_* bits) */
+    uint32_t pedal;                     /* Ctrl knob: 1 = the pedal's buttons play */
     uint32_t todo, fc;                  /* drawing units still to draw (bit = ZU_*), calls since the last game step */
     uint32_t chk, fin, resub;           /* look for changes after a game step, publish when the units are done, publish again (was off screen) */
     uint32_t dscr, da, db, dd;          /* the frame holds: 0 nothing, 1 title, 2 game; the signature it was drawn from */
@@ -165,6 +174,7 @@ typedef struct {
     int32_t bx, by;
     uint32_t rows[ZT_ROWS + 4];         /* board; ZT_ROWS.. = floor */
     GpLearn learn;
+    GpKeys keys;
     GpMap map;
     GpPitch pitch;
     GpScreen scr;
@@ -254,9 +264,9 @@ static const uint32_t zt_f45[38] = { 0x6DFDDu, 0xEDEDEu, 0x6DCD6u, 0xEDDDEu, 0xF
 static const uint8_t zt_stars[29][2] = { { 8, 1 }, { 24, 2 }, { 125, 2 }, { 106, 3 }, { 114, 3 }, { 4, 4 }, { 18, 4 }, { 15, 5 }, { 98, 5 }, { 28, 7 }, { 121, 7 }, { 102, 8 }, { 109, 8 }, { 21, 9 }, { 10, 10 }, { 14, 53 }, { 105, 53 }, { 28, 55 }, { 20, 56 }, { 111, 56 }, { 9, 57 }, { 119, 57 }, { 96, 58 }, { 4, 59 }, { 101, 59 }, { 16, 60 }, { 25, 60 }, { 123, 60 }, { 109, 62 } };
 static const uint32_t zt_pw[5] ={ 10000u, 1000u, 100u, 10u, 1u };
 
-/* Bindings (= note knobs 1-4): LEFT, DOWN, RIGHT, TURN (GP_A). */
+/* Bindings (= note knobs 2-5): LEFT, RIGHT, DOWN, TURN (GP_A). */
 #define ZT_B_TURN 3u
-#define ZT_BTN_INIT { GP_LEFT, GP_DOWN, GP_RIGHT, GP_A }
+#define ZT_BTN_INIT { GP_LEFT, GP_RIGHT, GP_DOWN, GP_A }
 
 
 /* The tables above in one struct, reached through st->k (set every call): a load
@@ -435,20 +445,22 @@ static void zt_strc(GpScreen *s, int32_t cx, int32_t y, const char *t)
 static void zt_play(ZtState *st, int32_t y, const char *tail, uint32_t part)
 {
     GpScreen *s = &st->scr;
-    uint32_t n = (uint32_t)zt_note_name(st->map.b[ZT_B_TURN].note, s->txt), m = 0u;
+    uint32_t pl = st->pedal ? 6u : 5u, n, m = 0u;   /* "PRESS UP" / "PLAY <note>" */
     int32_t x;
+    if (st->pedal) { s->txt[0] = 'U'; s->txt[1] = 'P'; s->txt[2] = 0; n = 2u; }
+    else n = (uint32_t)zt_note_name(st->map.b[ZT_B_TURN].note, s->txt);
     _Pragma("UNROLL(1)")
     while (tail[m]) m++;
-    x = 64 - (int32_t)((5u * (5u + n + m) - 1u) >> 1);
+    x = 64 - (int32_t)((5u * (pl + n + m) - 1u) >> 1);
     if (part == 1u) {
-        int32_t xe = x + (int32_t)(5u * (5u + n + m)) + 1;
+        int32_t xe = x + (int32_t)(5u * (pl + n + m)) + 1;
         zt_panelq(s, x - 3, y - 3, xe, y + 7);
         _Pragma("UNROLL(1)")
         for (n = 0u; n < 4u; n++)               /* a dark dot in each corner of the light background: rounded */
             gp_px(s, (n & 1u) ? xe + 2 : x - 5, (n & 2u) ? y + 8 : y - 4, 1);
         return;
     }
-    x = zt_wstr(s, x, y, "PLAY ");
+    x = zt_wstr(s, x, y, st->pedal ? "PRESS " : "PLAY ");
     x = zt_wstr(s, x, y, s->txt);
     zt_wstr(s, x, y, tail);
 }
@@ -631,13 +643,21 @@ static void zt_move(ZtState *st, int32_t d)
     if (zt_fits(st, zt_shape[st->cur][st->rot], st->x + d, st->y)) { st->x += d; zt_sound(st, ZT_S_MOVE); }
 }
 
+/* The pedal's buttons as game buttons: LEFT, RIGHT, DOWN; UP = TURN (GP_A). */
+GP_INLINE(zt_keymap)
+static inline uint32_t zt_keymap(uint32_t m)
+{
+    return ((m >> 6) & 1u) * GP_LEFT | ((m >> 7) & 1u) * GP_RIGHT | ((m >> 4) & 1u) * GP_DOWN | ((m >> 5) & 1u) * GP_A;
+}
+
 /* One game step per frame (~30 a second). */
 #pragma FUNC_CANNOT_INLINE(zt_tick)
 #pragma CODE_SECTION(zt_tick, ".text")
 static void zt_tick(ZtState *st, uint32_t start, uint32_t now)
 {
-    uint32_t held = st->map.held, press = st->press, lv, down, b, bit;
+    uint32_t held = st->map.held | st->kheld, press = st->press, kp = st->kpress, lv, down, b, bit;
     st->press = 0u;
+    st->kpress = 0u;
 #ifdef ZT_BENCH
     if (ZT_BFILL && st->mode == ZT_PLAY) {      /* 1: a full row now and then (the next landing clears it); 2: rows with a gap pile up (game over) */
         st->bk++;
@@ -656,7 +676,7 @@ static void zt_tick(ZtState *st, uint32_t start, uint32_t now)
         else if (++st->toff[b] >= ZT_REARM) { st->toff[b] = ZT_REARM; st->tarm |= bit; }
     }
     if (st->mode == ZT_READY || st->mode == ZT_OVER) {
-        if (press & GP_A) {
+        if ((press | kp) & GP_A) {
             if (st->mode == ZT_OVER) zt_new_game(st, start);
             st->rnd ^= now | 1u;        /* the moment A was played: a new sequence */
             if (!st->rnd) st->rnd = 0x9E3779B9u;
@@ -672,6 +692,7 @@ static void zt_tick(ZtState *st, uint32_t start, uint32_t now)
     }
     press &= ~(GP_A | GP_B) | st->tarm; /* a turn once per note */
     st->tarm &= ~press;
+    press |= kp;                        /* a button turns every time */
     if (press & GP_A) zt_rotate(st, 1u);
     if (press & (GP_LEFT | GP_RIGHT)) {
         zt_move(st, (press & GP_LEFT) ? -1 : 1);
@@ -889,7 +910,7 @@ static uint32_t zt_need(ZtState *st)
     volatile uint32_t *w = st->dr;
     uint32_t m = 0u, a, b, d, i, r, play = st->mode == ZT_PLAY;
     if (st->mode == ZT_READY) {                        /* title: again when the blink or the start note changes */
-        a = (uint32_t)(st->wait >= ZT_TSHOW) | (uint32_t)st->map.b[ZT_B_TURN].note << 1;
+        a = (uint32_t)(st->wait >= ZT_TSHOW) | (uint32_t)st->map.b[ZT_B_TURN].note << 1 | st->pedal << 9;
         if (st->dscr != 1u || st->da != a) m = ZU_TITLE;
         st->dscr = 1u;
         st->da = a;
@@ -1024,7 +1045,7 @@ void Fx_SFX_ZoomTris(unsigned int *ctx)
     volatile uint32_t vinfo = (uint32_t)(uintptr_t)_Fx_SFX_ZoomTris_Info, vpic = (uint32_t)(uintptr_t)_Fx_SFX_ZoomTris_Pic;
     uint32_t *info = (uint32_t *)(uintptr_t)vinfo;     /* through a volatile: one address each, not one per use */
     uint32_t pic = vpic;
-    uint32_t now = TSCL, slot = (uint32_t)ctx[0], fw, own, sound, mute, i, n, k, ti, u;
+    uint32_t now = TSCL, slot = (uint32_t)ctx[0], fw, own, sound, mute, ctrl, b, i, n, k, ti, u;
     const ZmFw *t;
     ZtState *st;
     int shown;
@@ -1051,7 +1072,7 @@ void Fx_SFX_ZoomTris(unsigned int *ctx)
         gp_scr_cover(info, pic);
         zt_new_game(st, ZT_BSTART);
         st->rnd = now | 1u;
-        st->gate = gp_gate_db(-30.0f - 5.0f * (float)ZT_SENS);
+        st->gate = 3.1622777e-6f;       /* ZT_SENS: -55 dB as a power (no gp_exp2 code) */
         st->magic0 = ZT_MAGIC;
         st->magic1 = ZT_MAGIC;
         return;
@@ -1064,7 +1085,7 @@ void Fx_SFX_ZoomTris(unsigned int *ctx)
     fw = st->fwc;
     t = fw ? &zm_fws[fw - 1u] : 0;
     own = t && slot < t->slots && ZM_U32(t->rec + 44u * slot + 4u) == ZT_ID;
-    if (t && !own) return;              /* being replaced: the rows aren't ours, hands off */
+    if (t && !own) { gp_keys_run(&st->keys, fw, 0u, 0); return; }        /* being replaced: the rows aren't ours, hands off; the buttons go back to the OS */
 
     if (now - st->scr.last_t > GP_AWAY_CYC) st->dscr = 0u;   /* another patch ran: draw everything again */
     gp_scr_away(&st->scr, info, pic, now);
@@ -1075,27 +1096,41 @@ void Fx_SFX_ZoomTris(unsigned int *ctx)
 #else
     gp_scr_service(&st->scr, t, info, shown);
 #endif
+    ctrl = zm_knob(params[5u + ZT_K_CTRL], 1u);   /* 0 Notes, 1 Pedal */
+    st->pedal = ctrl;
+    if (fw == ZM_FW_G1ON || (GPK_MS && fw)) {   /* the pedal's buttons: taken while the game is on and shown */
+        uint32_t kp, kr, kon = shown && params[0] >= 0.5f && ctrl;
+        gp_keys_run(&st->keys, fw, GPK_ARROWS, kon);
+        gp_keys_take(&st->keys, &kp, &kr);
+        st->kpress |= kon ? zt_keymap(kp) : 0u;
+        st->kheld = kon ? zt_keymap(st->keys.held) : 0u;
+#ifdef ZT_KEYDBG
+        st->score = GPK_U32(GPK_MASK) & 0x3FFu;         /* debug: SCORE = button mask (debounced), LINES = raw sample */
+        st->lines = GPK_U32(0x1181BC3Cu) & 0x3FFu;
+#endif
+    }
     if (params[0] < 0.5f) return;       /* off */
     if (!ZT_ON(16u)) return;
 
     sound = mute = 0u;
     _Pragma("UNROLL(1)")
-    for (i = 0u; i < 6u; i++) {         /* knobs 1-4 the notes, 5 Level, 6 Input */
-        k = zm_knob(params[5u + i], i < GP_NBIND ? GP_NOTE_N : i == ZT_K_SOUND ? ZT_SOUND_MAX : 1u);
+    for (i = ZT_K_BIND; i < 7u; i++) { /* knobs 2-5 the notes, 6 Level, 7 Input (1 Ctrl is read above) */
+        k = zm_knob(params[5u + i], i < ZT_K_BIND + GP_NBIND ? GP_NOTE_N : i == ZT_K_SOUND ? ZT_SOUND_MAX : 1u);
         if (i == ZT_K_SOUND) { sound = k; continue; }
         if (i == ZT_K_MUTE) { mute = k; continue; }
-        gp_bind_knob(&st->map, i, k, zt_btn[i]);
-        if (st->lk[i] != k + 1u) {      /* turned (not the first look): listen for its note */
-            if (st->lk[i]) { gp_learn_start(&st->learn, i); st->lwin = ZT_LWIN; }
-            st->lk[i] = k + 1u;
+        b = i - ZT_K_BIND;
+        gp_bind_knob(&st->map, b, k, zt_btn[b]);
+        if (st->lk[b] != k + 1u) {      /* turned (not the first look): listen for its note */
+            if (st->lk[b] && !ctrl) { gp_learn_start(&st->learn, b); st->lwin = ZT_LWIN; }
+            st->lk[b] = k + 1u;
         }
     }
     if (st->lwin && --st->lwin == 0u) gp_learn_start(&st->learn, GP_NBIND);   /* stop */
     if (!ZT_ON(32u)) return;
 
     if (ZT_ON(1u)) {
-        if (shown || st->lwin) gp_pitch_run(&st->pitch, fx, st->gate);
-        else { st->pitch.valid = 0; st->pitch.hold = 0; }      /* the game is paused and nothing is learned: no note held */
+        if (!ctrl && (shown || st->lwin)) gp_pitch_run(&st->pitch, fx, st->gate);
+        else { st->pitch.valid = 0; st->pitch.hold = 0; }      /* paused and nothing learned, or the pedal plays: no note held */
     }
     gp_map_update(&st->map, &st->pitch);
     st->press |= st->map.pressed;       /* kept until the next game step */
@@ -1113,7 +1148,7 @@ void Fx_SFX_ZoomTris(unsigned int *ctx)
         float a = st->scalls ? st->samp * st->sgain : 0.0f, g = mute ? 0.0f : 1.0f;
         float mp = st->mph, mi, rdt = st->mrdt, ma, mv, bp = st->bph, bi, ba, t2, tr, tm;
         float kp, ke, se, he, p1, p2, n1, n2, dg, w, ky, dr;
-        uint32_t dz;
+        uint32_t dz, sil;
         if (st->mode == ZT_PLAY || st->mode == ZT_CLEAR) {      /* the tune plays once while a game runs */
             if (st->mcalls == 0u) {
                 if (st->mpos < ZT_MUS_N) {
@@ -1164,8 +1199,13 @@ void Fx_SFX_ZoomTris(unsigned int *ctx)
         st->menv *= 0.9998f;                                    /* a note fades like an envelope */
         ma = (mi > 0.0f && st->mcalls >= ZT_MUS_GAP) ? st->mgain * st->menv : 0.0f;
         ba = bi > 0.0f ? st->mgain * 0.8f : 0.0f;
+        sil = !(st->scalls | (uint32_t)(mi > 0.0f) | (uint32_t)(bi > 0.0f) | (uint32_t)(ke > 0.0f) | (uint32_t)(se > 0.0f) | (uint32_t)(he > 0.0f));   /* nothing sounds: the guitar passes untouched (Mute: zeros) */
+        if (sil && mute && ZT_ON(8u)) {
+            _Pragma("UNROLL(1)")
+            for (i = 0u; i < 16u; i++) fx[i] = 0.0f;
+        }
         _Pragma("UNROLL(1)")
-        for (i = 0u; i < (ZT_ON(8u) ? 8u : 0u); i++) {
+        for (i = 0u; i < (ZT_ON(8u) && !sil ? 8u : 0u); i++) {
             ph += inc;
             ph -= (float)(ph >= 1.0f);
             mp += mi;
@@ -1197,7 +1237,7 @@ void Fx_SFX_ZoomTris(unsigned int *ctx)
             fx[i] = v + g * fx[i];
             fx[8u + i] = v + g * fx[8u + i];
         }
-        if (ZT_ON(8u)) {                                        /* clip at +-1.98: one check, the clips only when needed */
+        if (ZT_ON(8u) && !sil) {                                /* clip at +-1.98: one check, the clips only when needed */
             uint32_t big = 0u;
             _Pragma("UNROLL(1)")
             for (i = 0u; i < 16u; i++) big |= (uint32_t)(fx[i] > 1.98f) | (uint32_t)(fx[i] < -1.98f);
@@ -1270,6 +1310,15 @@ void Fx_SFX_ZoomTris(unsigned int *ctx)
 }
 
 /* ------------------------------------------------------------ knob texts */
+
+#pragma CODE_SECTION(GetString_ZtCtrl, ".text")
+int GetString_ZtCtrl(unsigned int v, char *s)
+{
+    zt_tcalls++;
+    if (v) { s[0] = 'P'; s[1] = 'e'; s[2] = 'd'; s[3] = 'a'; s[4] = 'l'; s[5] = 0; return 5; }
+    s[0] = 'N'; s[1] = 'o'; s[2] = 't'; s[3] = 'e'; s[4] = 's'; s[5] = 0;
+    return 5;
+}
 
 /* A button's note: "E2", "A#3", "--". */
 #pragma CODE_SECTION(GetString_ZtNote, ".text")

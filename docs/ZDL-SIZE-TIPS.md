@@ -311,3 +311,20 @@ Rules of thumb: count relocations first (`Applied N .obj relocations` in the
 build output); a table used at many sites is cheaper inside one struct reached
 through one pointer; a pointer set every call is safe across slot moves.
 Fetch-packet rounding still moves any single edit by +-32 B, so measure.
+
+### Second round (ZoomTris 1.10, 2026-12-13)
+
+The pedal-button build (Ctrl knob, `gp_keys.h` with the MS tables) is 21,542 B (6 blocks). Bench
+builds (symbol names kept) before and after the CPU edits:
+
+| Build | Bytes |
+|---|---:|
+| Without the silent-sound skip and the constant gate power | 22,434 |
+| + both | 22,530 (+96) |
+| + half-rate search, screen state every 4th call, encoder state in locals, one out-of-line `gp_recip` | 22,434 (-96) |
+
+The sound-loop skip (a flag test plus the Mute zero fill) costs more than its few instructions
+because fetch packets round it up; the constant gate power (no inlined `gp_exp2` polynomial) pays part
+of it back. Stock table words stored as 16 bits (the high half is the swallow word's) were in all
+three builds; their saving (~55 B) is an estimate. The release build, 21,542 B, is 96 B over the pedal
+build before the CPU edits (21,446 B).

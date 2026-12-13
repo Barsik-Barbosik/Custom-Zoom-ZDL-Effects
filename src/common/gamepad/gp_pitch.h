@@ -45,9 +45,11 @@ typedef struct {
     float cc[GP_MAXLAG + 2];            /* their coefficients, 1 / (2 lag) */
 } GpPitch;
 
-/* 1/x for x > 0: exponent trick, two Newton steps (no divide). */
-GP_INLINE(gp_recip)
-static inline float gp_recip(float x)
+/* 1/x for x > 0: exponent trick, two Newton steps (no divide). One copy in
+ * .text (it has 4 call sites; the call is cheap beside the work around it). */
+#pragma FUNC_CANNOT_INLINE(gp_recip)
+#pragma CODE_SECTION(gp_recip, ".text")
+static float gp_recip(float x)
 {
     union { float f; uint32_t u; } c;
     float y;
@@ -120,7 +122,7 @@ GP_INLINE(gp_pitch_run)
 static inline void gp_pitch_run(GpPitch *p, const float *buf, float gate)
 {
     float v = 0.0f, h, y, cum, tgt;
-    int32_t i, n, best;
+    int32_t i, n, best, half;
     {
         float hx = p->hpx, hy = p->hpy, l1 = p->l1, l2 = p->l2, e2 = p->e2, ef = p->ef;
         _Pragma("UNROLL(1)")
@@ -163,7 +165,8 @@ static inline void gp_pitch_run(GpPitch *p, const float *buf, float gate)
         const float *restrict dm = p->dm;
         float p1 = 1e30f, p2 = 1e30f, fn = 0.0f;
         cum = 0.0f; best = 0;
-        if (p->e2 > gate) {             /* the result counts only over the gate */
+        half = p->valid && p->onset <= 0 && (p->wp & 1);   /* a held note: the search runs every 2nd call (an attack: every call) */
+        if (p->e2 > gate && !half) {             /* the result counts only over the gate */
             for (n = 1; n <= GP_MAXLAG; n++) {      /* the dip is refined only at a local minimum; the first match ends the search */
                 float d = dm[n];
                 if (n > GP_MINLAG && p1 <= p2 && p1 <= d && gp_dip(p2, p1, d) * fn < GP_THR * cum) { best = n - 1; break; }
@@ -197,7 +200,7 @@ static inline void gp_pitch_run(GpPitch *p, const float *buf, float gate)
             p->midi = 12.0f * tgt - GP_MIDI_K;
             p->hold = GP_HOLD;
         }
-    } else {
+    } else if (!half) {
         p->stable = 0;
     }
     if (p->e2 <= gate) p->hold = 0;     /* under the gate: released at once */

@@ -2,6 +2,7 @@
  *
  *   gp_pitch.h   pitch tracker: the note played, and whether one is
  *   gp_map.h     bindings note -> button (LEFT, RIGHT, A, B), learning a note
+ *   gp_keys.h    the pedal's own buttons (arrows, ENTER ..) as game buttons
  *   gp_screen.h  the frame shown on the effect's screen (~30 frames/s)
  *   gp_draw.h    fills, boxes, a 3x5 font, numbers
  *
@@ -25,6 +26,7 @@
 
 #include "gp_pitch.h"
 #include "gp_map.h"
+#include "gp_keys.h"
 #include "gp_screen.h"
 #include "gp_draw.h"
 

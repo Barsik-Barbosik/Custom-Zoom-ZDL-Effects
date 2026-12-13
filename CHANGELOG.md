@@ -1,5 +1,38 @@
 # Changelog
 
+## release-2026-12-14: ZoomTris 1.10.0
+
+ZoomTris only (the other effects of the earlier releases are unchanged).
+ZDL header: ZoomTris `1.10`, effect id SFX 528 as before.
+
+| File | Size | Flash blocks | DSP cost | sha256 |
+|---|---|---|---|---|
+| `ZoomTris.ZDL` | 21,542 B | 6 | 40 | `c64fc94e116e545245ef7597a913ae7824a26936781a443e4206d44f4bd19210` |
+
+Tested on the B1Xon 1.30; untested on other pedals (**Ctrl: Pedal is untested
+on the MS pedals**).
+
+### ZoomTris 1.10.0
+
+- **Play with the pedal's buttons.** New first knob **Ctrl**: Notes (default,
+  the guitar plays as before) or Pedal. With Pedal the arrow buttons play:
+  LEFT, RIGHT, DOWN and UP (= turn, and start / restart). The pitch tracker is
+  off, the OS ignores the arrows while the game is on screen, HOME and MENU
+  still leave. The title reads "PRESS UP TO START". The buttons go back to
+  the OS when the effect is off, not on screen, or replaced. The switch is
+  built in for the G1on family and, from the firmware images only, for the
+  MS-70CDR, MS-50G and MS-60B.
+- **The knobs changed order:** Ctrl, Left, Right, Down, Turn, Level, Input
+  (1.0.0: Left, Down, Right, Turn, Level, Input). A patch saved with 1.0.0
+  needs the knobs set again.
+- Lighter on the DSP: after the music has ended (about 12 s into a game) the
+  sound code no longer runs while nothing sounds, the pitch tracker reads a
+  held note every second call, and the screen state is looked up every 4th
+  call. In the emulator bench the mean load of a call fell from 22.6 % to
+  17.0 % (worst call about 50 %); the picture is unchanged.
+- Uses the extended [gamepad](src/common/gamepad/README.md) library
+  (`gp_keys.h`: the pedal's buttons as game buttons).
+
 ## release-2026-12-13: ZoomTris 1.0.0
 
 New effect, nothing else changes (the other effects of the earlier

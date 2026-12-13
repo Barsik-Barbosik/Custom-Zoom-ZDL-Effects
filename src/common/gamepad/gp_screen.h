@@ -39,6 +39,7 @@ enum { GP_IDLE, GP_ENCODE, GP_SHOW };
 typedef struct {
     uint32_t phase, enc_pos, rle_n, rle_cur, rle_len, back, since;
     uint32_t calls, kp, gone, last_t;
+    uint32_t vis, vtick;                /* zm_visible's answer, looked up every 4th call */
     char txt[8];                        /* scratch for text being drawn (no stack arrays) */
     uint8_t frame[1024];
     uint8_t buf[2][GP_RLE_CAP];
@@ -48,7 +49,7 @@ GP_INLINE(gp_scr_init)
 static inline void gp_scr_init(GpScreen *s, uint32_t calls, uint32_t now)
 {
     s->phase = GP_IDLE; s->back = 0u; s->since = GP_GAP;
-    s->calls = calls; s->kp = 0u; s->gone = 0u; s->last_t = now;
+    s->calls = calls; s->kp = 0u; s->gone = 0u; s->last_t = now; s->vis = 0u; s->vtick = 0u;
 }
 
 /* The static cover back (pic = the linker's _<audio>_Pic). */
@@ -89,7 +90,8 @@ static inline int gp_scr_shown(GpScreen *s, const ZmFw *t, uint32_t fw, uint32_t
 {
     if (calls != s->calls) { s->calls = calls; s->kp = GP_KP_HOLD; }
     else if (s->kp) s->kp--;
-    if (!t || !zm_visible(t, own)) {
+    if (t && !(s->vtick++ & 3u)) s->vis = (uint32_t)zm_visible(t, own);   /* the OS state changes slowly: 0.7 ms late is fine */
+    if (!t || !s->vis) {
         if (s->gone < GP_GONE && ++s->gone == GP_GONE) gp_scr_cover(info, pic);
         return 0;
     }
@@ -99,16 +101,18 @@ static inline int gp_scr_shown(GpScreen *s, const ZmFw *t, uint32_t fw, uint32_t
     return 0;
 }
 
+/* The run (n bytes of cur) out at out[len]; returns the new len. Locals, not
+ * the struct: a store through a byte pointer may alias it (reloads every byte). */
 GP_INLINE(gp_rle_flush)
-static inline void gp_rle_flush(GpScreen *s, uint8_t *out)
+static inline uint32_t gp_rle_flush(uint8_t *out, uint32_t len, uint32_t n, uint32_t cur)
 {
-    if (s->rle_n == 1u) out[s->rle_len++] = (uint8_t)s->rle_cur;
-    else if (s->rle_n > 1u) {
-        out[s->rle_len++] = (uint8_t)s->rle_cur;
-        out[s->rle_len++] = (uint8_t)s->rle_cur;
-        out[s->rle_len++] = (uint8_t)(s->rle_n - 2u);
+    if (n == 1u) out[len++] = (uint8_t)cur;
+    else if (n > 1u) {
+        out[len++] = (uint8_t)cur;
+        out[len++] = (uint8_t)cur;
+        out[len++] = (uint8_t)(n - 2u);
     }
-    s->rle_n = 0u;
+    return len;
 }
 
 /* The frame is done: encode and show it. */
@@ -127,20 +131,23 @@ static inline int gp_scr_service(GpScreen *s, const ZmFw *t, uint32_t *info, int
     if (s->since < GP_KP_GAP) s->since++;
     if (s->phase == GP_ENCODE) {
         uint8_t *out = s->buf[s->back];
-        uint32_t i, end = s->enc_pos + GP_ENC_STEP;
+        uint32_t i, end = s->enc_pos + GP_ENC_STEP, n = s->rle_n, cur = s->rle_cur, len = s->rle_len;
+        const uint8_t *fr = s->frame;
         _Pragma("UNROLL(1)")
         for (i = s->enc_pos; i < end; ++i) {
-            uint32_t b = s->frame[i];
-            if (s->rle_n && b == s->rle_cur && s->rle_n < 257u) { s->rle_n++; continue; }
-            gp_rle_flush(s, out);
-            s->rle_cur = b; s->rle_n = 1u;
+            uint32_t b = fr[i];
+            if (n && b == cur && n < 257u) { n++; continue; }
+            len = gp_rle_flush(out, len, n, cur);
+            cur = b; n = 1u;
         }
         s->enc_pos = end;
         if (end >= 1024u) {
-            gp_rle_flush(s, out);
-            while (s->rle_len & 3u) out[s->rle_len++] = 0u;
+            len = gp_rle_flush(out, len, n, cur);
+            n = 0u;
+            while (len & 3u) out[len++] = 0u;
             s->phase = GP_SHOW;
         }
+        s->rle_n = n; s->rle_cur = cur; s->rle_len = len;
         return 0;
     }
     if (s->phase == GP_SHOW && s->since >= GP_GAP) {

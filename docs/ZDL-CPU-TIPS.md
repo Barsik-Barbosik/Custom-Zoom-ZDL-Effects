@@ -305,3 +305,20 @@ Measured offline with the C674x emulator bench (`c6xzdl`, L1 emptied before ever
 - A bench has no OS: anything the OS throttles (here the frame rate) has to be modelled, or the numbers
   are off by 5x. Per-call cycle logs (a TSCL difference written into spare output samples) show which
   call is the worst; means alone hid a 244 % call.
+
+Second round (the whole ZoomTris state: guitar tracker, tune, drums, screen), 48 s emulator bench,
+mean of a call 22.6 % -> 17.0 %, worst call unchanged at ~50 %, frames identical:
+
+- **A branch-free loop costs the same silent or not.** The sound loop (8 samples, three voices) ran
+  every call although the tune and bass play only once per game (about 12 s). A flag
+  `nothing sounds = no blip, no tune or bass note, all drum levels 0` skips the loop and the clip pass
+  (Input = Mute writes 16 zeros instead): -3.5 points. The worst call did not move (it is a drawing
+  unit, not the sound), so the "skip moves the cost into a cold peak" warning of section 7 did not apply.
+- **Search at half rate while a note is held.** The early-exit search cannot be pipelined, so it
+  dominates the tracker. While a note is held and no new attack was seen it runs every 2nd call; an
+  attack still switches it to every call, so a new pick is read as fast as before. Only a note change
+  without an attack (a hammer-on) is read up to one call later.
+- **Look up slow OS state every 4th call:** whether the effect is on screen reads ~10 words of the OS
+  tables; 0.7 ms of lag in pause / resume is not audible.
+- **Locals in a byte-store loop:** a store through a `uint8_t *` may alias any struct field, so an
+  encoder that keeps its state in a struct reloads it every byte; copy the state into locals first.

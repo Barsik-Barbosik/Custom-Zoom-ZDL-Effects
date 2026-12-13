@@ -3,11 +3,12 @@
   python -B src/zoomtris/build.py --out P          # P = scratchpad until a release
   python -B src/zoomtris/build.py --nop --out P    # knobs and cover only, the audio call is a NOP
 
-Knobs: 1-4 Left, Down, Right, Turn: the buttons' notes (0 "--", 1..64 =
-E1..G6; defaults E2, A2, G2, E4: low E open / 3rd fret = Left / Right, A
+Knobs: 1 Ctrl (Notes: the guitar plays; Pedal: the pedal's arrow buttons play,
+the pitch tracker is off), 2-5 Left, Right, Down, Turn: the buttons' notes (0 "--", 1..64 =
+E1..G6; defaults E2, G2, A2, E4: low E open / 3rd fret = Left / Right, A
 string open = Down, high e open = Turn); turning one also learns it (play
-the note within ~4 s). 5 Level (the sounds' and the tune's volume, Off / 1..10),
-6 Input (Mute: only the game sounds; Play: sounds added to the guitar). The game draws the
+the note within ~4 s). 6 Level (the sounds' and the tune's volume, Off / 1..10),
+7 Input (Mute: only the game sounds; Play: sounds added to the guitar). The game draws the
 whole screen: the firmware's knobs are a blank 1x1 graphic in the corners
 (columns 1, 126, 127 of the top row block stay light). See zoomtris.c and
 src/common/gamepad/README.md.
@@ -69,9 +70,10 @@ def build(out_zdl: Path, nop: bool = False, defines: list = ()) -> None:
                 "getstr": getstr}
 
     params = [
+        knob("Ctrl", 1, "GetString_ZtCtrl", 0),         # Notes: the guitar plays; Pedal: the pedal's arrow buttons (G1on family)
         knob("Left", NOTE_N, "GetString_ZtNote", note_knob(40)),   # E2 (turning it also learns it)
-        knob("Down", NOTE_N, "GetString_ZtNote", note_knob(45)),   # A2
         knob("Right", NOTE_N, "GetString_ZtNote", note_knob(43)),  # G2
+        knob("Down", NOTE_N, "GetString_ZtNote", note_knob(45)),   # A2
         knob("Turn", NOTE_N, "GetString_ZtNote", note_knob(64)),   # E4
         knob("Level", 10, "GetString_ZtSnd", 5),        # sounds and tune: Off, 1..10 (gain = k^2 x 0.00175 / 0.0012)
         knob("Input", 1, "GetString_ZtMute", 1),        # Play: the guitar is heard with the sounds, Mute: only the sounds
@@ -86,7 +88,7 @@ def build(out_zdl: Path, nop: bool = False, defines: list = ()) -> None:
         params=params_from_manifest(params),
         obj_path=obj,
         output_path=out_zdl,
-        fxid_version=b"1.00",
+        fxid_version=b"1.10",
         flags_byte=1,
         screen_image=make_screen(),
         # no firmware knobs on the picture: own blank 1x1 knob graphic (11 frames)
