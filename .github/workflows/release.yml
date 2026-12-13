@@ -22,12 +22,11 @@ jobs:
         run: |
           TAG="release-$(date -u +%Y-%m-%d)-r${{ github.run_number }}"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "title=${TAG^}" >> "$GITHUB_OUTPUT"
           cat > notes.md <<EOF
-          See the [CHANGELOG](https://github.com/${{ github.repository }}/blob/${{ github.sha }}/CHANGELOG.md) for what changed.
+          This release contains all effect builds currently in the dist folder. Read the [CHANGELOG](https://github.com/${{ github.repository }}/blob/${{ github.sha }}/CHANGELOG.md) for the full list of changes.
 
-          **Install:** download the \`.ZDL\` files below and install them on your pedal with
-          [Zoom Effect Manager 2](https://zoomeffectmanager.com/en/) or
-          [Stomp Commander](https://barsik-barbosik.github.io/Stomp-Commander/).
+          **Install:** download the \`.ZDL\` files below and install them on your pedal with [Zoom Effect Manager 2](https://zoomeffectmanager.com/en/) or [Stomp Commander](https://barsik-barbosik.github.io/Stomp-Commander/).
           EOF
 
       - name: Create release
@@ -35,6 +34,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "${{ steps.meta.outputs.tag }}" dist/*.ZDL \
-            --title "${{ steps.meta.outputs.tag }}" \
+            --title "${{ steps.meta.outputs.title }}" \
             --notes-file notes.md \
             --target "${{ github.sha }}"
