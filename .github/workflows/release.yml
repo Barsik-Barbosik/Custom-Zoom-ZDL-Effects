@@ -1,0 +1,40 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'dist/*.ZDL'
+      - 'CHANGELOG.md'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Make tag and notes
+        id: meta
+        run: |
+          TAG="release-$(date -u +%Y-%m-%d)-r${{ github.run_number }}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          cat > notes.md <<EOF
+          See the [CHANGELOG](https://github.com/${{ github.repository }}/blob/${{ github.sha }}/CHANGELOG.md) for what changed.
+
+          **Install:** download the \`.ZDL\` files below and install them on your pedal with
+          [Zoom Effect Manager 2](https://zoomeffectmanager.com/en/) or
+          [Stomp Commander](https://barsik-barbosik.github.io/Stomp-Commander/).
+          EOF
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ steps.meta.outputs.tag }}" dist/*.ZDL \
+            --title "${{ steps.meta.outputs.tag }}" \
+            --notes-file notes.md \
+            --target "${{ github.sha }}"
