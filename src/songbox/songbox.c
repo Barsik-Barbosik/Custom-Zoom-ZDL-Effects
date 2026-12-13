@@ -179,7 +179,7 @@ ZM_EXPAND_PRAGMA(FUNC_INTERRUPT_THRESHOLD(SS_AUDIO_FUNC, 1))
  * song starts again at bar 1 after SS_AWAY_HOLD calls of silence, which also
  * gives DrumBox time for its cache check (else beat 1 would be dropped). */
 #define SS_AWAY_CYC  9000000u           /* TSCL cycles, ~50 ms */
-#define SS_AWAY_HOLD 256u               /* calls, ~46 ms */
+#define SS_AWAY_HOLD 768u               /* calls, ~140 ms (two info block looks: the sound list is known by then) */
 /* The current patch number: zmenu's zm_fws[].patch (G1on: 0..99, B14 + 220;
  * MS-70CDR 2.10: 0..49, B14 + 324, stored before the patch apply, as
  * midistomp's CUR_PATCH; MS-50G 3.10 / MS-60B 2.10: B14 + 332; MS untested).
@@ -223,6 +223,9 @@ typedef struct {
 #define SS_V_LP     0.25f               /* low-pass: lp += (saw - lp) SS_V_LP (~1.7 kHz) */
 #define SS_V_GAIN   0.06f               /* at level 10 (x1), as MelodyBox's own voice */
 #define SS_VEL      100u                /* note on velocity */
+/* After a patch change (SS_AWAY_HOLD calls) the knobs are the patch's, not ours: ss_edit follows them without edits and ss_jump waits
+ * (hold): our state (option, Bar, settings) is still the old patch's until the load, and a jump now would write it into the patch
+ * the OS is still filling and its saved copy: the patch shows EDITED. The request stays; the load asks for the jump again. */
 #define SS_LOOK     256u                /* calls between info block looks (fxinfo FI_LOOK), a power of 2 */
 #define SS_PUB      64u                 /* calls between own info block publishes (<= fxinfo FI_PUB) */
 #define SS_NSLOT    6u                  /* slots looked at */
@@ -383,7 +386,7 @@ typedef struct {
     uint32_t clrd;                      /* key of the MENU value shown (clr: Clear countdown, calls left) */
     uint32_t cdone;                     /* CLEAR / TRIM finished: value shows DONE until touched */
     uint32_t blink;                     /* STATUS names: 0 free, 1 used */
-    uint32_t nkey, ntick;               /* what the knob names show (last written); (unused) */
+    uint32_t nkey, ntick;               /* what the knob names show (last written); (ntick unused) */
     uint32_t nk, npend;                 /* next knob name to write; names left to write */
     uint32_t play, bar, step, fire, arp;  /* player: song bar / 16th of the drum bar, events due, arp voice */
     uint32_t alast;                     /* the last arpeggio tone (MIDI) */
@@ -905,12 +908,41 @@ static uint32_t ss_vmax(const SsState *st)
     return st->sel != 0u ? 2u : m ? m : st->src ? st->src : 63u + 64u * st->wide;  /* no list (loading): the stored field's range, not clamped */
 }
 
+/* The field knobs jump to the bar's values (jreq), out of line. */
+SS_COLD(ss_jump)
+static void ss_jump(SsState *st, unsigned int *ctx)
+{
+    uint32_t ch, rh, idx;
+    st->jreq = 0u;
+    if (st->sel == 0u) {
+        ch = st->opt >= SS_OPT_TRIM ? st->opt : st->opt < 8u ? SS_V_BY_OPT >> 4u * st->opt & 15u : 2u * st->opt - 14u;
+        rh = st->opt < SS_OPT_SET ? st->ms[st->opt] : st->opt < SS_OPT_TRIM ? st->sv[st->opt - SS_OPT_SET] : st->last[SS_K_RHYTHM];
+        idx = ss_vmax(st);
+        if (rh > idx) rh = idx;         /* a sound the list lacks (other bank): the knob at its max */
+    } else {
+        idx = st->sel - 1u;
+        ch = 0u;
+        if (idx < st->cn) {
+            ch = st->cand[idx] & 31u;                   /* knob: chord + 1, Drums 25, Rest 26, END 0 */
+            rh = SP_HAS_RHY(ch) ? (uint32_t)(st->cand[idx] >> 5) : ss_state_at(st->cand, idx);
+            ch = ch < SP_REST ? ch + 1u : ch == SP_REST ? SS_CH_REST : ch == SP_DRUMS ? SS_CH_DRUMS : SS_CH_END;
+        } else {
+            rh = ss_state_at(st->cand, st->cn);
+        }
+    }
+    zm_s_jump(&st->zm, ctx, SS_K_BAR, st->sel);    /* held at the last editable bar */
+    zm_s_jump(&st->zm, ctx, SS_K_CHORD, ch);
+    zm_s_jump(&st->zm, ctx, SS_K_RHYTHM, rh);
+    st->last[SS_K_CHORD] = ch;
+    st->last[SS_K_RHYTHM] = rh;
+}
+
 SS_COLD(ss_edit)
 static void ss_edit(SsState *st, unsigned int *ctx)
 {
     float *params = (float *)(uintptr_t)ctx[1];
     const ZmFw *t;
-    uint32_t sel, v, idx, lim, f, b;
+    uint32_t sel, v, idx, lim, f, b, w;
 
     /* MENU CLEAR / TRIM's value jumps to last[Rhythm] (NO / YES), see jreq. */
     if (st->clr) {                      /* countdown ran out: empty the song (cut at the first END), NO */
@@ -922,22 +954,22 @@ static void ss_edit(SsState *st, unsigned int *ctx)
             return;                     /* the knob still reads YES until the jump: not a new turn */
         }
     }
+    /* SS_AWAY_HOLD calls after a patch change the knobs are the patch's, not ours: they are followed (Bar, option, value),
+     * with no edit; the jumps (jreq) wait, ss_jump writes the old patch's state otherwise into the patch the OS is
+     * still filling, which then shows EDITED. The load's jump comes after the window. */
+    w = st->hold != 0u;                 /* (SS_AWAY_HOLD calls from the patch change) */
     sel = zm_knob(params[5u + SS_K_BAR], SP_MAX_BARS + 1u);
     lim = ss_limit(st->cn);
     if (sel > lim + 1u) {               /* past STATUS: Bar jumps back to it */
-        if (st->lreq) return;           /* song not loaded yet, lim not known */
+        if (st->lreq | w) return;       /* song not loaded yet, lim not known */
         sel = lim + 1u;
         st->jreq = 1u;
     }
     st->stat = sel > lim;               /* STATUS: read only */
     if (sel != st->sel) {
         st->sel = sel;
-        st->clr = 0u;
-        st->cdone = 0u;
         st->last[SS_K_BAR] = sel;
-        st->last[SS_K_RHYTHM] = 0u;     /* MENU: shows NO */
-        st->jreq = 1u;
-        return;
+        goto fresh;                     /* MENU: shows NO */
     }
     if (st->stat) return;
     idx = sel - 1u;
@@ -947,12 +979,14 @@ static void ss_edit(SsState *st, unsigned int *ctx)
         st->last[SS_K_CHORD] = v;
         if (sel == 0u) {                                /* MENU: pick an option */
             st->opt = v >= SS_OPT_TRIM ? (v < SS_NOPT ? v : SS_NOPT - 1u) : v < 8u ? SS_OPT_BY_V >> 4u * v & 15u : v - 8u;
+fresh:
             st->clr = 0u;
             st->cdone = 0u;
             st->last[SS_K_RHYTHM] = 0u;
             st->jreq = 1u;                              /* Chord to it, value to No */
             return;
         }
+        if (w) return;
         f = v == SS_CH_DRUMS ? SP_DRUMS : v - 1u;      /* bar code of a chord or Drums */
         if (idx < st->cn) {
             if (v == SS_CH_END) b = SS_B_END;
@@ -976,6 +1010,10 @@ static void ss_edit(SsState *st, unsigned int *ctx)
     f = sel == 0u && st->opt >= SS_OPT_SET && st->opt < SS_OPT_TRIM;   /* a setting (knobs 4-9, a volume) */
     b = f ? ss_vmax(st) : 2u;          /* (a setting: before its max is in the descriptor) */
     if (v > b) v = b;
+    if (w) {
+        st->last[SS_K_RHYTHM] = v;
+        return;
+    }
     if (v != st->last[SS_K_RHYTHM]) {
         if (sel == 0u && st->opt >= SS_OPT_TRIM && v > 1u) {        /* TRIM, CLEAR */
             v = 1u;                                     /* NO / YES / YES: snap back to YES */
@@ -1831,7 +1869,7 @@ void SS_AUDIO_FUNC(unsigned int *ctx)
     volatile unsigned int *desc;
     uintptr_t base, end;
     SsState *st;
-    uint32_t t0, i, busy, ch, rh, idx, away;
+    uint32_t t0, i, busy, ch, rh, away;
 #ifdef SS_PROBE
     SsMeter *pm;
     uint32_t tq;                        /* TSCL at the end of the last part */
@@ -1987,6 +2025,7 @@ void SS_AUDIO_FUNC(unsigned int *ctx)
         st->rsk = ~st->rsk;             /* ss_style's run starts again */
         st->play = 0u;
         st->hold = SS_AWAY_HOLD;
+        st->lslot = ~0u;
         st->cpend = 1u;                 /* count in (if DrumBox is there) */
         /* MENU settings: OCTAVE, CH/BAR as last loaded / saved (a load
          * this call overrides them) */
@@ -2031,29 +2070,7 @@ void SS_AUDIO_FUNC(unsigned int *ctx)
      * the packer in the same call */
     if (st->lreq | (st->vreq & st->pfull)) ss_unpack_job(st);
 
-    if (st->jreq) {                     /* field knobs jump to the bar's values */
-        st->jreq = 0u;
-        ch = st->sel != 0u ? 0u : st->opt >= SS_OPT_TRIM ? st->opt : st->opt < 8u ? SS_V_BY_OPT >> 4u * st->opt & 15u : 2u * st->opt - 14u;
-        rh = st->sel != 0u ? 0u : st->opt < SS_OPT_SET ? st->ms[st->opt]
-           : st->opt < SS_OPT_TRIM ? st->sv[st->opt - SS_OPT_SET]
-           : st->last[SS_K_RHYTHM];
-        if (st->sel == 0u && rh > ss_vmax(st)) rh = ss_vmax(st);   /* a sound the list lacks (other bank): the knob at its max */
-        if (st->sel > 0u) {
-            idx = st->sel - 1u;
-            if (idx < st->cn) {
-                ch = st->cand[idx] & 31u;                   /* knob: chord + 1, Drums 25, Rest 26, END 0 */
-                rh = SP_HAS_RHY(ch) ? (uint32_t)(st->cand[idx] >> 5) : ss_state_at(st->cand, idx);
-                ch = ch < SP_REST ? ch + 1u : ch == SP_REST ? SS_CH_REST : ch == SP_DRUMS ? SS_CH_DRUMS : SS_CH_END;
-            } else {
-                rh = ss_state_at(st->cand, st->cn);
-            }
-        }
-        zm_s_jump(&st->zm, ctx, SS_K_BAR, st->sel);    /* held at the last editable bar */
-        zm_s_jump(&st->zm, ctx, SS_K_CHORD, ch);
-        zm_s_jump(&st->zm, ctx, SS_K_RHYTHM, rh);
-        st->last[SS_K_CHORD] = ch;
-        st->last[SS_K_RHYTHM] = rh;
-    }
+    if (st->jreq && !st->hold) ss_jump(st, ctx);   /* field knobs jump to the bar's values */
     SS_PART(3);                         /* (probe: state checks, edits, packer, load) */
     /* Page 1 knob maxes (descriptor +0x0C) follow the values each knob can
      * reach now: the OS draws a knob at value / max and stops a turned knob
@@ -2298,7 +2315,7 @@ void Ss_LockEdit(uint32_t *state, uint32_t col)
     if (st && st->magic == SS_MAGIC && st->lok && st->lft && col - SS_SCOL < SS_NSET) {
         const ZmFw *t = st->lft;
         uint32_t c = col - SS_SCOL, v = st->sh[c], o = 44u * st->lslot + 4u * col;
-        if (st->lslot < t->slots && ZM_U32(t->rec + 44u * st->lslot + 4u) == ZM_S_SELF) {
+        if (st->lslot < t->slots && ZM_U32(t->rec + 44u * st->lslot + 4u) == ZM_S_SELF && ZM_U32(t->patch) == st->patch) {
             *(volatile uint32_t *)(uintptr_t)(t->tab + o) = v;
             *(volatile uint32_t *)(uintptr_t)(t->rec + o) = v;
             st->pend[c] = v;

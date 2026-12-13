@@ -24,16 +24,27 @@ names on their knobs.
   Toy Piano, Moog / Reese / Sub / Acid / Wobble basses, Steel Pan, Hoover,
   glass and pulse pads). Each has a 3-character name shown on the sender's
   knob, such as `Pno`, `EP1`, `MgB`, `Vib`, and `Tpt`.
+- **Many sounds are not good yet.** Several of them (basses especially) do
+  not sound as they should; they may be improved or replaced in later
+  versions. A later version can change what a sound code sounds like, so
+  check the sounds of songs and melodies you keep after an update.
 - **Sound codes differ from SndBank.** The sound list is not the same as
   SndBank's 9 sounds, so a song or melody saved with SndBank plays other
   sounds with SndBank2 (and the other way round). Pick the sounds again
   after changing the bank.
+- **Volumes are saved coarsely.** SongBox and MelodyBox store each
+  instrument's volume in the patch with only 2 bits with SndBank2 (3 bits
+  with SndBank) to leave room for the 7-bit sound code: of the 8 volume
+  steps on the menu SndBank2 remembers 4 (steps 1, 3, 5 and 7), SndBank all
+  8. A volume on another step comes back as the next remembered one after
+  a save and load (steps 0 and 1 as 1, 2 and 3 as 3, 4 and 5 as 5, 6 and 7
+  as 7).
 - **No knobs to play with.** All 9 knobs are storage for the sender's song
   or melody (like a Floppy) and are locked: a turn springs back. Each shows
   `Data`.
 - **Footswitch off:** silent.
 
-Version 1.00, not released yet (source only). Status: works on the B1Xon
+Version 1.0.1. Status: works on the B1Xon
 1.30 (G1on family) together with SongBox, MelodyBox and DrumBox. Untested
 on the MS pedals. The file is about 31 KB (8 flash blocks).
 

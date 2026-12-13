@@ -16,6 +16,7 @@ work the same way, but it is untested.
 | [MelodyBox](../src/melodybox/README.md) | Yes | Plays your melody (two tracks, e.g. a melody and a bass line) |
 | [DrumBox](../src/drumbox/README.md) | Yes | Plays the drums |
 | [SndBank](../src/sndbank/README.md) | Yes | The instrument: plays the notes of SongBox and MelodyBox with nicer sounds (organs, piano, marimba, synth, bass, ...). Also stores data |
+| [SndBank2](../src/sndbank2/README.md) | Yes | The same instrument with 127 sounds instead of 9. Use it **instead of** SndBank, never both |
 | [Floppy](../src/floppy/README.md) | No | Silent. Gives SongBox or MelodyBox more room to save the song |
 
 Think of it as a small band:
@@ -29,8 +30,10 @@ Think of it as a small band:
 
 ## Four simple rules
 
-1. **One SndBank per patch is enough.** It plays for everybody (SongBox
-   and MelodyBox at the same time). It can be in any slot.
+1. **One SndBank (or SndBank2) per patch is enough.** It plays for everybody (SongBox
+   and MelodyBox at the same time). It can be in any slot. Songs and melodies
+   store their sounds as numbers of the bank, so after changing from SndBank
+   to SndBank2 (or back) pick the sounds again.
 2. **Saving goes to the right.** SongBox and MelodyBox save the song
    first in their own knobs, then in the SndBank and Floppies **after
    them** in the chain, up to the next SongBox or MelodyBox. So put a

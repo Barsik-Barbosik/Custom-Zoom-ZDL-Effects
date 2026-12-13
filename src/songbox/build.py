@@ -350,7 +350,7 @@ def main() -> None:
         params=params_from_manifest(params),
         obj_path=obj,
         output_path=out_zdl,
-        fxid_version=b"1.18",
+        fxid_version=b"1.19",
         flags_byte=1,
         screen_image=make_screen(),
         # ~16 % mean per call (probe), peaks ~45 %; chain budget 210 ~ the whole DSP; --cost N: heavy patch tests

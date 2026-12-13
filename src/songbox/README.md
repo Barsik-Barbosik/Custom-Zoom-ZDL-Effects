@@ -58,22 +58,21 @@ The pedal's three knobs show only one bar of the whole song:
 - **Footswitch on:** the song plays from bar 1, in a loop. **Off:** it stops.
 - The guitar passes through at full level, mixed with the sounds.
 
-Version 1.17.0. Status: works on the G1Xon 1.21 and B1Xon 1.30 (G1on family). Untested on the MS pedals
+Version 1.19.0. Status: works on the G1Xon 1.21 and B1Xon 1.30 (G1on family). Untested on the MS pedals
 (MS-70CDR 2.10, MS-50G 3.10, MS-60B 2.10; their addresses are read from
 the firmware, not tried): saving and DrumBox control assume the same patch
 layout as on the G1on. The MS-60B has 4 slots per patch.
 
 ## Install
 
-`SongBox.ZDL` (32,166 B, from the [Releases](../../../../releases) page or
+`SongBox.ZDL` (32,334 B, from the [Releases](../../../../releases) page or
 `../../dist/`) needs 8 free flash blocks; `SndBank.ZDL` 4 more.
 It is in the **SFX** category (gid 7, fxid 521) and declares a DSP cost
 of 52 (Floppy 1, DrumBox 60) of the patch's 210. Install them as described
 in the [main README](../../README.md#install), then put SongBox, SndBank
 right after it and (optionally) DrumBox into one patch.
 
-(In development, not in a release yet: the sounds through SndBank and
-saving into SndBank. The sizes above are release 1.14.1's.)
+Use SndBank (9 sounds) or SndBank2 (127 sounds) as the sound source, not both.
 
 ## Controls
 

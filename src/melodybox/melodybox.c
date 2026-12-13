@@ -162,7 +162,7 @@
 #ifdef MB_FULLWHY
 #define MB_MAGIC  0x4D42585Au           /* "MBXZ": the FULL-reason test build's layout */
 #else
-#define MB_MAGIC  0x4D425859u           /* "MBXY"; new value on any state layout change */
+#define MB_MAGIC  0x4D42585Bu           /* "MBX["; new value on any state layout change */
 #endif
 #endif
 #define MB_NKNOB  3u                    /* knobs showing items */
@@ -244,6 +244,7 @@
 #define MB_PK_MAX   8u                  /* most packer units per call (also when TSCL is stopped) */
 #define MB_FULL     8192u               /* diagnostic marker duration (~1.5 s) */
 #define MB_AWAY_CYC 9000000u            /* a TSCL gap between calls that means away (~50 ms) */
+#define MB_PSTAB    4u                  /* polls the rows hold still after a patch change before they are loaded (~186 ms) */
 #define MB_SETTLE   32u                 /* polls after a load: a chain change loads again (~1.5 s) */
 #define MB_FL_MARK  11u                 /* Floppy part marker: MB_FL_MARK + its place 1..4 */
 #define MB_NW       (4u * MP_MAXPARTS)  /* storage words */
@@ -303,6 +304,7 @@ typedef struct {
     uint32_t np, sb, sig;               /* chain as polled: parts, SndBank is part 1, layout */
     uint32_t sbout;                     /* chain as polled: our SndBank is outside the owner range (mb_chain) */
     uint32_t psig, ppatch;              /* the previous poll's layout and patch number */
+    uint32_t pst;                       /* polls left before a loaded patch's rows count as filled */
     uint32_t csig, cpatch;              /* as last loaded / saved */
     uint32_t full, over;                /* brief failure marker; over: the RAM melody isn't saved yet */
 #ifdef MB_FULLWHY
@@ -945,6 +947,7 @@ static void mb_store(volatile MbState *st, const ZmFw *t, uint32_t me, uint32_t 
         st->sv = 0u;
         st->snk = 0u;
     }
+    if (ZM_U32(t->patch) != st->cpatch) st->sv = 0u;   /* another patch (no gap): not loaded */
     st->last = t0;
     x = st->sv && !st->settle ? MB_POLL : MB_POLLF;
     i = t->slots < MB_NSLOT ? t->slots : MB_NSLOT;
@@ -959,7 +962,10 @@ static void mb_store(volatile MbState *st, const ZmFw *t, uint32_t me, uint32_t 
             st->psig = 0xFFFFFFFFu;     /* then two polls again */
             return;
         }
-        same = st->sig == st->psig && patch == st->ppatch && !st->unset;
+        if (patch != st->ppatch) {      /* another patch: not loaded, and the rows must hold still for MB_PSTAB polls (the OS fills them late) */
+            st->pst = MB_PSTAB;
+        } else if (st->pst) st->pst--;
+        same = st->sig == st->psig && patch == st->ppatch && !st->unset && !st->pst;
         if (st->settle) st->settle--;
         x = 0u;
 #pragma UNROLL(1)
@@ -984,7 +990,7 @@ static void mb_store(volatile MbState *st, const ZmFw *t, uint32_t me, uint32_t 
         }
     }
     if (!st->sv) return;
-    if (st->snd && st->sig == st->csig) {     /* (a chain change: the pack after it takes them) */
+    if (st->snd && st->sig == st->csig) {     /* (a chain change: the pack after it takes them; another patch: the load reads the sounds) */
         st->snd = 0u;
         mb_sndw(st, st->cw);            /* the saved words with the new SOUNDs, written (own knobs 4-6) */
         mb_write(st, t, st->cw);
@@ -1287,8 +1293,9 @@ void Fx_SFX_MeloBox(unsigned int *ctx)
 
 #ifndef MB_SELFTEST
     if (!st->sv || st->settle) {
-        /* not loaded or settling: knobs 2 and 3 moving is the OS filling
-         * the patch in, not an edit (the scroll offset follows knob 3) */
+        /* not loaded, settling or another patch (not noticed yet): knobs 2 and 3 moving is the OS filling
+         * the patch in, not an edit (the scroll offset follows knob 3); the MENU option is the patch's */
+        if (!mode) st->opt = r2 >= MB_NOPT ? MB_NOPT - 1u : r2;
         st->edit = r2;
         st->k3 = r3;
         if (MB_TRACK(mode)) st->off = r3 >= n ? n - 1u : r3;

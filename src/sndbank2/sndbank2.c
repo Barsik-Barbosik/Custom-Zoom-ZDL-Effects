@@ -39,7 +39,7 @@
 
 #pragma CODE_SECTION(Fx_SFX_SndBank2, ".audio")
 
-#define SB_MAGIC  0x53423248u           /* "SB2H"; new value on any state layout change */
+#define SB_MAGIC  0x53423249u           /* "SB2I"; new value on any state layout change */
 #define SB_ID     ((7u << 24) | 532u)  /* own record word (SFX, FXID in build.py) */
 #define SB_WT_STEP 1u                   /* wavetable rows per call (SongBox: SS_WT_STEP 3, ~4,000 cycles, in its
                                          * count-in); 1 keeps the peak low when SndBank moves to another slot
@@ -80,8 +80,9 @@ typedef struct {
 /* ss_run's copies: only what it reads / changes (the note's constants inc, vel, dk stay in the voice) */
 #define SS_VIN(d, s) ((d).inc = (s).inc, (d).env = (s).env, (d).menv = (s).menv, (d).lp = (s).lp, (d).lp2 = (s).lp2,     (d).bp = (s).bp, (d).bq = (s).bq, (d).gate = (s).gate, (d).trig = (s).trig, (d).ip = (s).ip, (d).ip2 = (s).ip2,     (d).ip3 = (s).ip3, (d).nz = (s).nz, (d).nl = (s).nl, (d).vel = (s).vel, (d).vsl = (s).vsl, (d).vsb = (s).vsb,     (d).dk = (s).dk, (d).tp = (s).tp)
 #define SS_VOUT(d, s) ((d).env = (s).env, (d).menv = (s).menv, (d).lp = (s).lp, (d).lp2 = (s).lp2, (d).bp = (s).bp,     (d).bq = (s).bq, (d).gate = (s).gate, (d).trig = (s).trig, (d).ip = (s).ip, (d).ip2 = (s).ip2, (d).ip3 = (s).ip3,     (d).nz = (s).nz, (d).nl = (s).nl, (d).vsl = (s).vsl, (d).vsb = (s).vsb, (d).tp = (s).tp)
-#ifdef SB_VOX
 #include <c6x.h>                        /* TSCL */
+#define SB_AWAY_CYC 9000000u            /* TSCL gap between calls (~50 ms): another patch ran, the arena may have been lent out */
+#ifdef SB_VOX
 static void sb_mark(uint32_t k);        /* voice probe: cycles since the last mark into part k (defined below) */
 #ifdef SB_RT
 #define SS_MARK(k)                      /* (the run-time probe wants no marks in the voice) */
@@ -142,6 +143,7 @@ typedef struct {
     uint32_t snd[SB_NV];                /* per voice: sound number of the last note on */
     uint32_t psnd[SB_NCH], plvl[SB_NCH];    /* per channel: Program Change (SB_NONE = none) / level in 1/640 (CC 7, else SB_LVL) */
     uint32_t wtn;                       /* wavetable rows built (SS_WT_ROWS: ready) */
+    uint32_t lt;                        /* TSCL at the last call */
     uint32_t ph;                        /* calls waited with new messages (SB_DLY) */
     uint32_t q[SB_Q];                   /* the message queue: status | d1 << 8 | d2 << 16 | sender slot << 24 */
     uint32_t qh, qt;                    /* its read / write counters */
@@ -307,7 +309,7 @@ void Fx_SFX_SndBank2(unsigned int *ctx)
     float *fx = (float *)(uintptr_t)ctx[5];
     volatile unsigned int *arena = (volatile unsigned int *)(uintptr_t)ctx[3];
     SbState *st;
-    uint32_t own = (uint32_t)ctx[0], fw, i, w, note, r, id, b, run, rg;
+    uint32_t own = (uint32_t)ctx[0], fw, i, w, note, r, id, b, run, rg, now;
 #ifdef SB_RT
     uint32_t tq_;
 #endif
@@ -328,7 +330,8 @@ void Fx_SFX_SndBank2(unsigned int *ctx)
         if (base == 0u || end <= base + sizeof(SbState) + SB_WT_BYTES + FI_TOP + FI_AREA) return;
         st = (SbState *)((end - FI_TOP - FI_AREA - sizeof(SbState)) & ~(uintptr_t)63u);
     }
-    if (st->magic0 != SB_MAGIC || st->magic1 != SB_MAGIC) {
+    now = TSCL;
+    if (st->magic0 != SB_MAGIC || st->magic1 != SB_MAGIC || now - st->lt > SB_AWAY_CYC) {   /* a long gap: another patch ran and the wavetables below the state may be overwritten */
         volatile uint8_t *b = (volatile uint8_t *)st;
 #pragma UNROLL(1)
         for (i = 0u; i < sizeof(SbState); ++i) b[i] = 0u;
@@ -339,6 +342,7 @@ void Fx_SFX_SndBank2(unsigned int *ctx)
         st->magic0 = SB_MAGIC;
         st->magic1 = SB_MAGIC;
     }
+    st->lt = now;
 #ifdef CH_REPORT
     ch_report((ChMeter *)&st->ch, ctx); /* the last whole chain into the chain meter */
 #endif

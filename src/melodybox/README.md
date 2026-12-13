@@ -81,7 +81,7 @@ The pedal's three knobs show only a small part of the whole editor:
   are locked: a turn springs back. Each is named `Data` and shows
   `Data`.
 
-Version 1.1.0. Status: the step editor, both tracks, the settings, playback over SndBank
+Version 1.12.0. Status: the step editor, both tracks, the settings, playback over SndBank
 and the own voices, saving / loading with the patch, DrumBox following
 and following SongBox work on the B1Xon 1.30 (G1on family). Untested on the MS pedals.
 

@@ -1,16 +1,79 @@
 # Changelog
 
-## release-2026-12-14: ZoomTris 1.10.0
+## release-2026-12-14: ZoomTris 1.10.0, SongBox 1.19.0, MelodyBox 1.12.0, SndBank2 1.0.1, DrumBox 1.17.1
 
-ZoomTris only (the other effects of the earlier releases are unchanged).
-ZDL header: ZoomTris `1.10`, effect id SFX 528 as before.
+New effect **SndBank2** (the 127-sound bank), updated SongBox and MelodyBox
+(they pick sounds from the bigger list), DrumBox with a new logo text, and
+ZoomTris 1.10.0 (the other effects of the earlier releases are unchanged).
+ZDL headers: ZoomTris `1.10`, SongBox `1.19`, MelodyBox `1.12`, SndBank2
+`1.01`, DrumBox `1.17` (unchanged); effect ids as before, SndBank2 is SFX 532.
 
 | File | Size | Flash blocks | DSP cost | sha256 |
 |---|---|---|---|---|
 | `ZoomTris.ZDL` | 21,542 B | 6 | 40 | `c64fc94e116e545245ef7597a913ae7824a26936781a443e4206d44f4bd19210` |
+| `SongBox.ZDL` | 32,334 B | 8 | 52 | `f096d5995a96da16e40cf717436fb6b6bc5f06185fa727803777204ca763d988` |
+| `MeloBox.ZDL` | 32,582 B | 8 | 25 | `0c86f543ce1818deb8b50fc42ae4d42f99554cbf48914d0bb2e26ee7674bf8e3` |
+| `SndBank2.ZDL` | 31,387 B | 8 | 40 | `f157ab060a6ea3cc8ec006800ffbcd2e7ab0514569138f680be0685e5b9ee1c5` |
+| `DrumBox.ZDL` | 32,511 B | 8 | 60 | `3695cacc5cc7bdda37d6a3cfc342105dc299ba2182b7c0cd8f52f0967b8166c2` |
 
-Tested on the B1Xon 1.30; untested on other pedals (**Ctrl: Pedal is untested
-on the MS pedals**).
+Tested on the B1Xon 1.30; untested on other pedals (**Ctrl: Pedal in
+ZoomTris is untested on the MS pedals**, and the new sound bank and the
+changed SongBox / MelodyBox have not run on an MS pedal either).
+Use **SndBank2 or SndBank** in a patch, not both. SongBox and MelodyBox
+need 8 free flash blocks each and sit at the load limit, so keep a patch to
+the combinations in [Using the effects together](docs/PATCH-CHAINS.md).
+
+### SndBank2 1.0.1 (new)
+
+- **127 sounds with 3-character names** (Pno, EP1, MgB, Vib, Tpt, ...) in
+  groups of similar instruments: piano, organ, guitar, bass, plucked, tuned
+  percussion, strings, ensembles, voices, brass, reeds, flutes, synth lead
+  and pad, atmosphere. Most are General-MIDI programs, the rest own voices.
+  Same 8 shared voices and MIDI channels 1-6 as SndBank; SongBox and
+  MelodyBox show the names on their knobs. See the
+  [README](src/sndbank2/README.md).
+- **Own file `SndBank2.ZDL`**, SFX 532; `SndBank.ZDL` (9 sounds) stays as it
+  is. The sound codes are not the same as SndBank's: a song or melody saved
+  with one bank plays other sounds with the other.
+- After a visit to another patch the sound tables are rebuilt when the patch
+  comes back (the memory they sit in can be reused by the other patch).
+  Before, a patch could play only the drums after you returned to it.
+
+### SongBox 1.19.0
+
+- **Bass and Keys pick a sound by name and have a separate volume.** The
+  value is now the sound code (None, then the bank's sounds) and a volume
+  step, no longer `sound * 20 + level`. **A song saved with 1.17 needs its
+  Bass and Keys set again.** The two volume options (BVOL, KVOL) are on the
+  MENU.
+- Works with SndBank (9 sounds) and SndBank2 (127 sounds); the split of the
+  stored value follows the bank's size.
+- After a patch change SongBox waits about 0.15 s before it moves its knobs
+  to the patch's values (the Bass / Keys split depends on the bank's size).
+  The song starts about 0.1 s later after a patch change.
+- New screen picture.
+
+### MelodyBox 1.12.0
+
+- **SOUND1, VOL1, SOUND2 and VOL2 in the MENU:** a sound by name (or None)
+  and volume steps per track (8 with SndBank, 4 stored with SndBank2);
+  reads the longer list of SndBank2 (up to 127 sounds). Works with SndBank and SndBank2. **Check the sounds of a
+  melody saved with 1.1.0**: the stored value is read in a new way.
+- Safer patch switching: the patch is loaded only after its values have
+  held still for about 0.2 s, and the MENU option is taken from the patch
+  (a quick switch between two patches could write the other patch's sound
+  into it).
+- Declared DSP cost 25 (measured).
+
+### DrumBox 1.17.1
+
+- New logo text ("DRUM MACHINE", no version number) and a plain mix loop
+  for voices at a steady gain. No other change.
+
+### Known issues
+
+- A patch can show EDITED for about a second when you switch patches
+  quickly back and forth, while it loads; it goes away by itself.
 
 ### ZoomTris 1.10.0
 
