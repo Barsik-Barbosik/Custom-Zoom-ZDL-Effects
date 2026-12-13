@@ -1,5 +1,7 @@
 # ZoomTris
 
+<img src="../../docs/images/zoomtris.png" width="538" height="358" alt="ZoomTris screen image">
+
 A falling-block game on the pedal's screen, played with the guitar. Move
 and turn four-cell pieces as they fall into the well; a full row clears.
 Uses the [gamepad](../common/gamepad/README.md) library.
