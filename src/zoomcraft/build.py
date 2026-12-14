@@ -1,13 +1,12 @@
-"""Build ZoomCrft.ZDL (ZoomCraft): a 3D block world played with the guitar (SFX 529).
+"""Build ZoomCrft.ZDL (ZoomCraft): a 3D block world played with the pedal buttons (SFX 529).
 
   python -B src/zoomcraft/build.py --out P          # P = scratchpad until a release
   python -B src/zoomcraft/build.py --nop --out P    # knobs and cover only, the audio call is a NOP
 
-Knobs: 1-6 TurnL, Fwd, TurnR, Look, Dig, Place: the buttons' notes (0 "--",
-1..64 = E1..G6; defaults E2, A2, G2, D3, G3, E4: the open strings, low E
-3rd fret = TurnR); turning one also learns it (play the note within ~4 s).
-7 Item (block to place), 8 Seed (Rnd / 1..99: the world), 9 Level (sound
-volume, Off / 1..10). The game draws the whole screen: the firmware's knobs
+Played with the pedal's buttons (G1on family): arrows move / turn / tilt,
+ENTER toggles move / camera, MENU dig, RHYTHM place, HOME jump.
+Knobs: 1 Item (block to place), 2 Seed (Rnd / 1..99: the world), 3 Level
+(sound volume, Off / 1..10). The game draws the whole screen: the firmware's knobs
 are a blank 1x1 graphic in the corners (columns 1, 126, 127 of the top row
 block stay light). See zoomcraft.c and src/common/gamepad/README.md.
 """
@@ -29,18 +28,12 @@ ZMENU = PROJECT / "src" / "common" / "zmenu"
 GAMEPAD = PROJECT / "src" / "common" / "gamepad"
 KNOB_SLOTS = [(1, 0), (126, 0), (127, 0)]                # blank 1x1 knobs, outside the frame
 SPACE = 3      # --opt_for_space: loops pipeline only as SPLOOP (interruptible)
-NOTE_LO = 28                                            # mirrors GP_NOTE_LO (knob 1 = MIDI 28)
-NOTE_N = 64                                             # mirrors GP_NOTE_N
 
 FONT = {                                                # mirrors gp_font (3x5, bit 2 = left)
     "B": (6, 5, 6, 5, 6), "L": (4, 4, 4, 4, 7), "O": (2, 5, 5, 5, 2), "K": (5, 5, 6, 5, 5),
     "A": (2, 5, 7, 5, 5), "N": (6, 5, 5, 5, 5), "D": (6, 5, 5, 5, 6),
     "Z": (7, 1, 2, 4, 7), "M": (5, 7, 7, 5, 5), "C": (3, 4, 4, 4, 3), "R": (6, 5, 6, 5, 5), "F": (7, 4, 6, 4, 4), "T": (7, 2, 2, 2, 2),
 }
-
-
-def note_knob(midi: int) -> int:
-    return midi - NOTE_LO + 1
 
 
 def make_screen() -> bytes:
@@ -60,15 +53,14 @@ def make_screen() -> bytes:
                 if row >> (2 - q) & 1:
                     for y in range(10 + 3 * r, 13 + 3 * r):
                         c.hline(x0 + 3 * q, x0 + 3 * q + 2, y, 0)
-    x0, y0, x1, y1 = 18, 33, 109, 60                    # bk_panel
+    x0, y0, x1, y1 = 18, 36, 109, 50                    # bk_panel
     for y in range(y0, y1 + 1):
         c.hline(x0, x1, y, 0)
     c.hline(x0 + 1, x1 - 1, y0)
     c.hline(x0 + 1, x1 - 1, y1)
     c.vline(x0, y0 + 1, y1 - 1)
     c.vline(x1, y0 + 1, y1 - 1)
-    c.draw_text("GUITAR", 52, 37)
-    c.draw_text("DIG BUILD CRAFT", 34, 49)
+    c.draw_text("PRESS ENTER", 42, 41)
     for x, y in KNOB_SLOTS:                             # blank knobs: light (the game clears them too)
         for z in range(8):
             c.pixels[y + z][x] = 0
@@ -84,12 +76,6 @@ def build(out_zdl: Path, nop: bool = False) -> None:
                 "getstr": getstr}
 
     params = [
-        knob("TurnL", NOTE_N, "GetString_BkNote", note_knob(40)),  # E2 (turning it also learns it)
-        knob("Fwd", NOTE_N, "GetString_BkNote", note_knob(45)),    # A2
-        knob("TurnR", NOTE_N, "GetString_BkNote", note_knob(43)),  # G2
-        knob("Look", NOTE_N, "GetString_BkNote", note_knob(50)),   # D3: view Ahead > Down > Feet > Up
-        knob("Dig", NOTE_N, "GetString_BkNote", note_knob(55)),    # G3
-        knob("Place", NOTE_N, "GetString_BkNote", note_knob(64)),  # E4
         knob("Item", 7, "GetString_BkItem", 0),         # Dirt .. Gold
         knob("Seed", 99, "GetString_BkSeed", 0),        # world: Rnd (new each load), 1..99 (always the same)
         knob("Level", 10, "GetString_BkSnd", 5),        # game sounds: Off, 1..10 (gain = k^2 x 0.00175)
@@ -104,7 +90,7 @@ def build(out_zdl: Path, nop: bool = False) -> None:
         params=params_from_manifest(params),
         obj_path=obj,
         output_path=out_zdl,
-        fxid_version=b"0.01",
+        fxid_version=b"0.02",
         flags_byte=1,
         screen_image=make_screen(),
         # no firmware knobs on the picture: own blank 1x1 knob graphic (11 frames)

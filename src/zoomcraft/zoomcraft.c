@@ -1,4 +1,4 @@
-/* ZoomCraft (effect name ZoomCrft): a 3D block world on the effect's screen, played with the guitar
+/* ZoomCraft (effect name ZoomCrft): a 3D block world on the effect's screen, played with the pedal's buttons
  * (SFX 529, gamepad library: src/common/gamepad).
  *
  * World: 64 x 64 blocks, 24 high: hills, stone with ore below, caves, lakes
@@ -7,30 +7,32 @@
  * world; turning Seed makes the new world at once). It lives in RAM only:
  * your changes are gone after a patch switch or a power cycle.
  *
- * Play: walk (one-block steps are climbed by themselves; pushing Fwd
+ * Play (G1on family; the pedal's buttons are taken while the effect is on and
+ * shown): ENTER toggles what the arrows do. MOVE (the start): UP / DOWN walk
+ * forward / back, LEFT / RIGHT strafe. CAM: UP / DOWN tilt the view smoothly,
+ * LEFT / RIGHT turn. One-block steps are climbed by themselves; walking
  * against a higher wall jumps up to 2 blocks; in water you swim slowly and
- * Fwd against the bank climbs out), LOOK cycles the view Ahead > Down > Feet
- * > Up, dig the block in the middle of the view (hold DIG; harder blocks
- * take longer), PLACE the block chosen with the Item knob against the one
- * looked at. Crafting is automatic: placing an item you have none of makes
- * it from its parts if you have them (Wood -> 4 Plank, 2 Stone -> Brick,
- * 2 Sand + Plank -> Glass, 4 Ore -> Gold), else the top line says what is
- * missing. Turning starts slow (aiming) and speeds up while held.
+ * walking against the bank climbs out. HOME jumps, MENU digs the block in
+ * the middle of the view (hold; harder blocks take longer), RHYTHM places the
+ * block chosen with the Item knob against the one looked at. Crafting is
+ * automatic: placing an item you have none of makes it from its parts if you
+ * have them (Wood -> 4 Plank, 2 Stone -> Brick, 2 Sand + Plank -> Glass,
+ * 4 Ore -> Gold), else the top line says what is missing. Turning starts slow
+ * (aiming) and speeds up while held.
  *
  * View: 128 x 48 pixels, one ray per pixel, 1/4 of them a frame: while the
  * view moves each ray fills its 2 x 2 cell (sharp enough, quick); standing
  * still, the other 3 pixels of each cell follow in the next frames (full
  * sharpness). Each ray is a 3D grid walk (DDA); the result is a grey level
  * 0..16 (block texture, face light, block edges, distance fog) that a
- * 4 x 4 ordered dither turns into pixels. The sky darkens upwards and has
- * blocky drifting clouds and a sun, the looked-at block an outline and
+ * 4 x 4 ordered dither turns into pixels. The sky is plain white (no
+ * dither), the looked-at block gets an outline and
  * cracks while it is dug. The block in your hand shows bottom left.
  *
- * Knobs: 1-6 TurnL, TurnR, Fwd, Look, Dig, Place: each button's note (E1..G6,
- * "--" = none); turning one also learns it (a note held ~0.3 s within ~4 s
- * goes into that knob). 7 Item (the block to place), 8 Seed (Rnd, 1..99),
- * 9 Level (sound volume, Off, 1..10). While the effect is on, the guitar is
- * muted (only the game sounds); off = the guitar passes.
+ * Knobs: 1 Item (the block to place), 2 Seed (Rnd, 1..99), 3 Level (sound
+ * volume, Off, 1..10). While the effect is on, the guitar is muted (only the
+ * game sounds); off = the guitar passes. Leave the screen (footswitch: another
+ * patch, or effect off) and the buttons go back to the OS.
  *
  * State at the arena's end (below the last BK_TOP_FREE bytes), cleared when
  * its magic words don't match (the blocks are all written by the world
@@ -43,7 +45,8 @@
 #define ZM_MAGIC       0x424B4C31u      /* "BKL1" (zmenu needs one; no stream used) */
 #define ZM_FLOPPY_FXID 530u             /* zmenu needs it; no Floppy used */
 #include "zmenu.h"
-#define GP_NBIND       6u               /* TurnL, TurnR, Fwd, Look, Dig, Place */
+#define GP_NBIND       1u               /* (gp_map.h needs it; no bindings used) */
+#define GPK_MS         0                /* G1on family only */
 #include "gamepad.h"
 
 extern unsigned int _Fx_SFX_ZoomCrft_Info[];
@@ -51,21 +54,17 @@ extern unsigned int _Fx_SFX_ZoomCrft_Pic[];
 
 #pragma CODE_SECTION(Fx_SFX_ZoomCrft, ".audio")
 
-#define BK_MAGIC    0x424B4132u         /* "BKA2"; new value on any state layout change */
+#define BK_MAGIC    0x424B4135u         /* "BKA5"; new value on any state layout change */
 #define BK_FXID     529u
 #define BK_ID       ((7u << 24) | BK_FXID)  /* own slot record word +4 */
 #define BK_TOP_FREE 512u                /* arena end kept free (midibus port, fxinfo block) */
 
-#define BK_K_BIND   0u                  /* knobs, 0-based: 0..5 the button notes */
-#define BK_K_ITEM   6u
-#define BK_K_SEED   7u
-#define BK_K_SOUND  8u
+#define BK_K_ITEM   0u                  /* knobs, 0-based */
+#define BK_K_SEED   1u
+#define BK_K_SOUND  2u
 #define BK_ITEMS    8u
 #define BK_SEED_MAX 99u
 #define BK_SOUND_MAX 10u
-#define BK_SENS     5u                  /* gate -30 - 5 x 5 = -55 dB */
-#define BK_LWIN     22050u              /* calls a turned note knob listens (~4 s) */
-#define BK_SAVED_T  60u                 /* frames "SAVED" shows */
 
 /* World: x, z 0..63, y 0..23; cell index (y << 12) | (z << 6) | x. */
 #define BK_WX       64
@@ -83,15 +82,14 @@ extern unsigned int _Fx_SFX_ZoomCrft_Pic[];
 #define BK_NR       1536u
 #define BK_RAYS     8u                  /* rays per audio call */
 #define BK_PACK     8u                  /* screen columns dithered per call */
-#define BK_STEPS    30                  /* grid steps a ray may take */
-#define BK_MAXD     13.0f               /* blocks a ray sees */
-#define BK_FOG0     7.0f                /* fog starts here .. */
-#define BK_FOGK     0.16f               /* .. and is full 1 / BK_FOGK later */
-#define BK_FOGG     4                   /* the fog's grey (land past the view: the same) */
+#define BK_STEPS    48                  /* grid steps a ray may take */
+#define BK_MAXD     20.0f               /* blocks a ray sees */
+#define BK_FOG0     12.0f               /* fog starts here .. */
+#define BK_FOGK     0.4f                /* .. and is full 1 / BK_FOGK later */
+#define BK_FOGG     0                   /* the fog's grey: white, like the sky (land past the view: the same) */
 #define BK_REACH    4.5f                /* blocks you can dig / place */
 #define BK_HU       0.0125f             /* a pixel: 64 x 0.0125 = 0.8 half wide .. */
 #define BK_HV       0.015625f           /* .. 24 x 0.015625 = 0.375 half high (tall pixels) */
-#define BK_CLOUD_Y  40.0f               /* cloud layer height */
 
 #define BK_SPEED    3.5f                /* blocks / s */
 #define BK_TURN0    0.7f                /* rad / s when a turn starts .. */
@@ -115,23 +113,18 @@ enum { BK_M_NONE, BK_M_CRAFT, BK_M_NEED, BK_M_NO };
 typedef struct {
     uint32_t magic0;
     uint32_t fwc, fwx;                  /* OS (ZM_FW_*, 0 unknown), inverted copy */
-    uint32_t lk[GP_NBIND];              /* note knobs as last seen (+1; 0 = not seen yet) */
-    uint32_t lwin;                      /* calls the learning note knob still listens */
-    uint32_t ltarget;
-    uint32_t saved, saved_t;
-    float gate, gate_db;
-    uint32_t press;                     /* buttons pressed since the last game tick */
-    uint32_t step;                      /* drawing step (title / learn screens) */
+    uint32_t press;                     /* buttons (GPK_*) pressed since the last game tick */
+    uint32_t step;                      /* drawing step (title screen) */
     uint32_t mode;
     uint32_t seed, gen, sk;             /* world seed, generation step, Seed knob as last seen (+1) */
     uint32_t calls;                     /* calls since the last tick (shown, on) */
     uint32_t rs, ri;                    /* render stage (0 tick, 1 rays, 2 dither), ray / column */
     uint32_t ph, full;                  /* pixel of each 2 x 2 cell this frame, 1 = fill the cell */
-    uint32_t item, look;
+    uint32_t item, cmode;               /* block to place, arrows: 0 move, 1 camera */
     float px, py, pz, vy;               /* feet; y up */
     float yc, ys;                       /* yaw: cos, sin */
+    float pc, ps;                       /* pitch: cos, sin */
     float turnt, push;                  /* seconds a turn has been held, Fwd pushed against a wall */
-    float cloud;                        /* cloud drift */
     float cam[12];                      /* eye xyz, forward, right, up */
     float lcam[6];                      /* last frame's eye + forward */
     uint32_t ground, wet;               /* on the ground, eye under water */
@@ -144,9 +137,7 @@ typedef struct {
     float sph, sinc, smul, samp, sdec, sgain;
     uint16_t inv[B_N];
     uint8_t shade[BK_VW * 48];          /* grey per pixel, 0 light .. 16 dark */
-    GpLearn learn;
-    GpMap map;
-    GpPitch pitch;
+    GpKeys keys;
     GpScreen scr;
     uint8_t vox[BK_NV];                 /* last: not cleared (the generation writes all of it) */
     uint32_t magic1;
@@ -196,9 +187,12 @@ static const BkRecipe bk_rec[4] = {
     { B_GOLD, 1, B_ORE, 4, 0, 0 },
 };
 
-/* Views: sin, cos of the pitch: Up +25, Ahead 0, Down -30, Feet -60 degrees;
- * LOOK steps 1 > 2 > 3 > 0 > 1. */
-static const float bk_pitch[4][2] = { { 0.4226f, 0.9063f }, { 0.0f, 1.0f }, { -0.5f, 0.8660f }, { -0.8660f, 0.5f } };
+/* Pitch limits (sin, cos): up 48 degrees, down 64 degrees. */
+#define BK_PS_UP    0.7431f
+#define BK_PC_UP    0.6691f
+#define BK_PS_DN    (-0.8988f)
+#define BK_PC_DN    0.4384f
+#define BK_TILT     1.1f                /* rad / s */
 
 /* Cave walk directions (x, z). */
 static const int8_t bk_dir[8][2] = { { 1, 0 }, { 1, 1 }, { 0, 1 }, { -1, 1 }, { -1, 0 }, { -1, -1 }, { 0, -1 }, { 1, -1 } };
@@ -223,14 +217,6 @@ static const BkSeg bk_seg[9] = {
     { 150.0f,  1.0f,    400u,  0u, 1u, 0.995f },   /* 8 can't: a low buzz */
 };
 
-/* Bindings (= note knobs 1-6). LOOK uses the DOWN bit. */
-#define BK_B_FWD 1u
-static const char bk_bname[GP_NBIND][7] = { "TURN L", "FWD", "TURN R", "LOOK", "DIG", "PLACE" };
-static const char bk_bshort[GP_NBIND] = { 'L', 'F', 'R', 'V', 'D', 'P' };
-static const uint8_t bk_btn[GP_NBIND] = { GP_LEFT, GP_UP, GP_RIGHT, GP_DOWN, GP_A, GP_B };
-static const uint8_t bk_bx[GP_NBIND] = { 4, 66, 4, 66, 4, 66 };
-static const uint8_t bk_by[GP_NBIND] = { 36, 36, 45, 45, 54, 54 };
-
 /* ------------------------------------------------------------ drawing helpers (one copy each) */
 
 #pragma FUNC_CANNOT_INLINE(bk_str)
@@ -245,6 +231,12 @@ static int32_t bk_str(GpScreen *s, int32_t x, int32_t y, const char *t, int32_t 
 static int32_t bk_num(GpScreen *s, int32_t x, int32_t y, uint32_t v)
 {
     return gp_num(s, x, y, v, 1u, 1);
+}
+
+GP_INLINE(bk_digits)
+static inline int32_t bk_digits(uint32_t v)
+{
+    return v >= 100u ? 3 : v >= 10u ? 2 : 1;
 }
 
 #pragma FUNC_CANNOT_INLINE(bk_fill)
@@ -263,19 +255,6 @@ static void bk_panel(GpScreen *s, int32_t x0, int32_t y0, int32_t x1, int32_t y1
     bk_fill(s, x0 + 1, y1, x1 - 1, y1, 1);
     bk_fill(s, x0, y0 + 1, x0, y1 - 1, 1);
     bk_fill(s, x1, y0 + 1, x1, y1 - 1, 1);
-}
-
-#pragma FUNC_CANNOT_INLINE(bk_note)
-#pragma CODE_SECTION(bk_note, ".text")
-static int32_t bk_note(GpScreen *s, int32_t x, int32_t y, uint32_t note, int32_t k)
-{
-    char *t = s->txt;
-    t[2] = 0;
-    gp_note_name(note, t);
-    x = gp_char(s, x, y, t[0], k);
-    x = gp_char(s, x, y, t[1], k);
-    if (t[2]) x = gp_char(s, x, y, t[2], k);
-    return x;
 }
 
 /* ------------------------------------------------------------ sound */
@@ -435,7 +414,7 @@ static void bk_gen(BkState *st, uint32_t g)
     st->vy = 0.0f;
     st->yc = 1.0f;
     st->ys = 0.0f;
-    st->look = 1u;
+    st->ps = 0.0f; st->pc = 1.0f;
     st->tgt = -1;
     st->tprev = -1;
     st->prog = 0.0f;
@@ -541,29 +520,6 @@ static uint32_t bk_cast(const BkState *st, float dx, float dy, float dz, float m
     return blk;
 }
 
-/* The sky along d: light at the horizon, darker up; blocky clouds (white)
- * drifting on a layer above; a dark sun. */
-GP_INLINE(bk_sky)
-static inline int32_t bk_sky(const BkState *st, float dx, float dy, float dz)
-{
-    const float *e = st->cam;
-    float t, cx, cz, sd;
-    int32_t g = 1 + (int32_t)(dy * 8.0f);
-    if (g < 1) g = 1;
-    if (g > 7) g = 7;
-    if (dy > 0.05f) {
-        sd = dx * 0.6f + dy * 0.5f + dz * 0.62f;           /* the sun, ~0.99 x |d| */
-        if (sd > 0.0f && sd * sd > 0.975f * (dx * dx + dy * dy + dz * dz)) return 14;
-        t = (BK_CLOUD_Y - e[1]) * bk_rcp(dy);
-        cx = e[0] + dx * t + st->cloud;
-        cz = e[2] + dz * t;
-        if (cx > -2000.0f && cx < 2000.0f && cz > -2000.0f && cz < 2000.0f &&
-            (bk_hash((uint32_t)(int32_t)(cx * 0.125f + 512.0f), (uint32_t)(int32_t)(cz * 0.125f + 512.0f), 0x51u) & 3u) == 0u)
-            return 0;
-    }
-    return g;
-}
-
 /* Rays ri .. ri + n - 1 into grey levels: ray (i, j) = pixel (2i, 2j) + the
  * frame's offset `ph`; `full` fills its whole 2 x 2 cell. */
 #pragma FUNC_CANNOT_INLINE(bk_rays)
@@ -588,7 +544,7 @@ static void bk_rays(BkState *st, uint32_t n)
         dz = k[5] + k[8] * u + k[11] * v;
         h.c = -1;
         blk = bk_cast(st, dx, dy, dz, BK_MAXD, !st->wet, &h);
-        if (!blk) d = bk_sky(st, dx, dy, dz);
+        if (!blk) d = 0;                                    /* sky: plain white, never dithered */
         else if (blk == B_N) d = BK_FOGG;
         else {
             l = &bk_look[blk];
@@ -597,12 +553,12 @@ static void bk_rays(BkState *st, uint32_t n)
             bit = (uint32_t)(tv * 4 + tu);
             if (h.face == 1u) { d = l->td; tex = l->tt; if (tex >> bit & 1u) d += l->tk; }
             else { d = l->sd; tex = l->st; if (tex >> bit & 1u) d += l->sk; d += h.face == 0u ? 2 : h.face == 2u ? 4 : 6; }
-            if (tu == 0 || tv == 0) d += 4;                /* block edges: the grid shows the shapes */
+            if (h.t < 10.0f && (h.u < 0.07f || h.u > 0.93f || h.v < 0.07f || h.v > 0.93f)) d += 7;   /* thin block edges (not far off: they would shimmer) */
             if (h.c == st->tgt && h.c >= 0) {              /* looked at: outline, cracks */
                 if (tu == 0 || tu == 3 || tv == 0 || tv == 3 || (bk_crack[(int32_t)(st->prog * 4.0f) & 3] >> bit & 1u))
                     d = d > 8 ? 0 : 16;
             }
-            if (h.t > BK_FOG0) {                            /* fog to a mid grey: the land's outline stays */
+            if (h.t > BK_FOG0) {                            /* fog to white: a short fade, then clear */
                 g = (h.t - BK_FOG0) * BK_FOGK;
                 if (g > 1.0f) g = 1.0f;
                 d = (int32_t)((float)d + ((float)BK_FOGG - (float)d) * g + 0.5f);
@@ -650,7 +606,7 @@ static void bk_dither(BkState *st, uint32_t x0)
 #pragma CODE_SECTION(bk_camera, ".text")
 static void bk_camera(BkState *st)
 {
-    float c = st->yc, s = st->ys, sp = bk_pitch[st->look][0], cp = bk_pitch[st->look][1];
+    float c = st->yc, s = st->ys, sp = st->ps, cp = st->pc;
     float *k = st->cam;
     k[0] = st->px; k[1] = st->py + 1.5f; k[2] = st->pz;
     k[3] = c * cp; k[4] = sp; k[5] = s * cp;
@@ -688,27 +644,39 @@ static uint32_t bk_craft(BkState *st, uint32_t it)
 #pragma CODE_SECTION(bk_tick, ".text")
 static void bk_tick(BkState *st)
 {
-    uint32_t held = st->map.held, press = st->press, it, x, y, z, swim;
-    float dt = (float)(int32_t)st->calls * BK_DT, a, c, s, n, d, nx, nz, ny, ox, oz;
+    uint32_t held = st->keys.held, press = st->press, it, x, y, z, swim;
+    float dt = (float)(int32_t)st->calls * BK_DT, a, c, s, n, d, nx, nz, ny, ox, oz, f, sd, mx, mz;
     BkHit h;
     st->press = 0u;
     st->calls = 0u;
     if (dt > 0.1f) dt = 0.1f;
     if (st->mode == BK_READY) {
-        if ((press & GP_UP) && st->gen >= BK_GEN_END) st->mode = BK_PLAY;
+        if ((press & (GPK_ENTER | GPK_RHYTHM)) && st->gen >= BK_GEN_END) st->mode = BK_PLAY;
         return;
     }
-    st->cloud += dt * 0.8f;
-    if (st->cloud > 512.0f) st->cloud -= 512.0f;
-    if (press & GP_DOWN) {              /* LOOK: Ahead > Down > Feet > Up */
-        st->look = (st->look + 1u) & 3u;
+    if (press & GPK_ENTER) {            /* what the arrows do */
+        st->cmode ^= 1u;
         bk_sound(st, BK_S_STEP);
     }
-    if (held & (GP_LEFT | GP_RIGHT)) {  /* turn: slow, then faster; small-angle rotation, renormalised */
+    if (st->cmode && (held & (GPK_UP | GPK_DOWN)) && !((held & GPK_UP) && (held & GPK_DOWN))) {
+        a = BK_TILT * dt;               /* tilt: small-angle rotation, renormalised, clamped */
+        if (held & GPK_DOWN) a = -a;
+        c = 1.0f - 0.5f * a * a;
+        s = a - a * a * a * (1.0f / 6.0f);
+        n = st->pc * c - st->ps * s;
+        st->ps = st->ps * c + st->pc * s;
+        st->pc = n;
+        n = 1.5f - 0.5f * (st->pc * st->pc + st->ps * st->ps);
+        st->pc *= n;
+        st->ps *= n;
+        if (st->ps > BK_PS_UP) { st->ps = BK_PS_UP; st->pc = BK_PC_UP; }
+        if (st->ps < BK_PS_DN) { st->ps = BK_PS_DN; st->pc = BK_PC_DN; }
+    }
+    if (st->cmode && (held & (GPK_LEFT | GPK_RIGHT))) {  /* turn (CAM mode): slow, then faster; small-angle rotation, renormalised */
         st->turnt += dt;
         a = BK_TURN0 + BK_TURNK * st->turnt;
         if (a > BK_TURN1) a = BK_TURN1;
-        a *= (held & GP_LEFT) ? -dt : dt;
+        a *= (held & GPK_LEFT) ? -dt : dt;
         c = 1.0f - 0.5f * a * a;
         s = a - a * a * a * (1.0f / 6.0f);
         n = st->yc * c - st->ys * s;
@@ -721,21 +689,25 @@ static void bk_tick(BkState *st)
         st->turnt = 0.0f;
     }
     swim = bk_at(st, (int32_t)st->px, (int32_t)(st->py + 0.4f), (int32_t)st->pz) == B_WATER;
-    if (held & GP_UP) {                 /* walk: x then z; a one-block step is climbed */
-        d = BK_SPEED * dt;
+    f = ((held & GPK_UP) ? 1.0f : 0.0f) - ((held & GPK_DOWN) ? 0.7f : 0.0f);      /* MOVE mode: forward / back */
+    sd = ((held & GPK_RIGHT) ? 0.8f : 0.0f) - ((held & GPK_LEFT) ? 0.8f : 0.0f);  /* strafe */
+    if (!st->cmode && (f != 0.0f || sd != 0.0f)) {
+        d = BK_SPEED * dt;              /* walk: x then z; a one-block step is climbed */
         if (swim) d *= 0.5f;
+        mx = st->yc * f - st->ys * sd;  /* forward (yc, ys), right (-ys, yc) */
+        mz = st->ys * f + st->yc * sd;
         ox = st->px;
         oz = st->pz;
-        nx = st->px + st->yc * d;
+        nx = st->px + mx * d;
         if (!bk_box(st, nx, st->py, st->pz)) st->px = nx;
         else if (st->ground && !bk_box(st, nx, st->py + 1.0f, st->pz)) { st->px = nx; st->py += 1.0f; }
-        nz = st->pz + st->ys * d;
+        nz = st->pz + mz * d;
         if (!bk_box(st, st->px, st->py, nz)) st->pz = nz;
         else if (st->ground && !bk_box(st, st->px, st->py + 1.0f, nz)) { st->pz = nz; st->py += 1.0f; }
         a = (st->px - ox) * (st->px - ox) + (st->pz - oz) * (st->pz - oz);
-        if (a < 0.09f * d * d) {        /* blocked: swim up, or jump after a moment */
+        if (a < 0.09f * (mx * mx + mz * mz) * d * d) {        /* blocked: swim up, or jump after a moment */
             if (swim) st->vy = 3.5f;
-            else if (st->ground) {
+            else if (st->ground && f > 0.0f) {
                 st->push += dt;
                 if (st->push > BK_PUSH) { st->push = 0.0f; st->vy = BK_JUMP; st->ground = 0u; }
             }
@@ -749,6 +721,7 @@ static void bk_tick(BkState *st)
     } else {
         st->push = 0.0f;
     }
+    if ((press & GPK_HOME) && st->ground && !swim) { st->vy = BK_JUMP; st->ground = 0u; }
     st->vy -= (swim ? 5.0f : BK_GRAV) * dt;                 /* gravity (water: slow sinking) */
     if (st->vy < (swim ? -2.5f : -12.0f)) st->vy = swim ? -2.5f : -12.0f;
     ny = st->py + st->vy * dt;
@@ -775,7 +748,7 @@ static void bk_tick(BkState *st)
     st->tgt = h.c;
     st->tprev = st->tblk ? h.p : -1;
 
-    if ((held & GP_A) && st->tgt >= 0 && bk_rate[st->tblk] > 0.0f) {      /* dig */
+    if ((held & GPK_MENU) && st->tgt >= 0 && bk_rate[st->tblk] > 0.0f) {      /* dig */
         st->prog += bk_rate[st->tblk] * dt;
         st->hitt -= dt;
         if (st->hitt <= 0.0f) { st->hitt = 0.25f; bk_sound(st, BK_S_HIT); }
@@ -788,12 +761,12 @@ static void bk_tick(BkState *st)
             bk_sound(st, BK_S_BREAK);
         }
     } else {
-        if ((press & GP_A) && st->tgt >= 0) bk_sound(st, BK_S_FAIL);      /* bedrock */
+        if ((press & GPK_MENU) && st->tgt >= 0) bk_sound(st, BK_S_FAIL);      /* bedrock */
         st->prog = 0.0f;
         st->hitt = 0.0f;
     }
 
-    if ((press & GP_B) && st->tprev >= 0) {                                /* place (also into water) */
+    if ((press & GPK_RHYTHM) && st->tprev >= 0) {                                /* place (also into water) */
         it = bk_items[st->item];
         if (st->inv[it] || bk_craft(st, it)) {
             x = (uint32_t)st->tprev & 63u;
@@ -853,13 +826,14 @@ static void bk_draw_hud(BkState *st)
     int32_t x;
     _Pragma("UNROLL(1)")
     for (i = 0u; i < 32u; i++) { w[i] = 0u; w[224u + i] = 0u; }       /* byte rows 0 and 7 light */
+    bk_str(s, 2, 1, st->cmode ? "CAM" : "MOVE", 1);     /* top left: the top right shows the pedal's edited mark */
     if (st->msg_c) {
         if (st->msg == BK_M_CRAFT) {
-            x = bk_str(s, 2, 1, "MADE", 1);
+            x = bk_str(s, 24, 1, "MADE", 1);
             bk_str(s, x + 4, 1, bk_name[st->marg], 1);
         } else if (st->msg == BK_M_NEED) {
             r = &bk_rec[st->marg];
-            x = bk_str(s, 2, 1, "NEED", 1);
+            x = bk_str(s, 24, 1, "NEED", 1);
             x = bk_num(s, x + 4, 1, r->na);
             x = bk_str(s, x + 4, 1, bk_name[r->a], 1);
             if (r->b) {
@@ -867,20 +841,30 @@ static void bk_draw_hud(BkState *st)
                 bk_str(s, x + 4, 1, bk_name[r->b], 1);
             }
         } else {
-            x = bk_str(s, 2, 1, "NO", 1);
+            x = bk_str(s, 24, 1, "NO", 1);
             bk_str(s, x + 4, 1, bk_name[st->marg], 1);
         }
     }
     bk_icon(st);
-    x = bk_str(s, 2, 58, bk_name[it], 1);
-    x = bk_num(s, x + 4, 58, st->inv[it]);
-    if (it == B_GOLD) {
-        x = bk_str(s, x + 6, 58, "ORE", 1);
-        bk_num(s, x + 4, 58, st->inv[B_ORE]);
+    {                                   /* the item line, centred: width = 4 per character, 4 gaps */
+        int32_t wd = 0, n;
+        const char *nm = bk_name[it];
+        _Pragma("UNROLL(1)")
+        while (nm[wd]) wd++;
+        wd = 4 * wd + 4 + 4 * bk_digits(st->inv[it]);
+        if (it == B_GOLD) wd += 6 + 12 + 4 + 4 * bk_digits(st->inv[B_ORE]);
+        n = (132 - wd) >> 1;
+        x = bk_str(s, n, 58, nm, 1);
+        x = bk_num(s, x + 4, 58, st->inv[it]);
+        if (it == B_GOLD) {
+            x = bk_str(s, x + 6, 58, "ORE", 1);
+            bk_num(s, x + 4, 58, st->inv[B_ORE]);
+        }
     }
-    if (st->prog > 0.0f) {
-        bk_panel(s, 70, 57, 102, 62);
-        bk_fill(s, 71, 58, 71 + (int32_t)(st->prog * 30.0f), 61, 1);
+    if (st->prog > 0.0f) {              /* under the cross */
+        bk_fill(s, 48, 38, 80, 43, 0);
+        bk_panel(s, 48, 38, 80, 43);
+        bk_fill(s, 49, 39, 49 + (int32_t)(st->prog * 30.0f), 42, 1);
     }
     bk_fill(s, 61, 31, 62, 31, 2);      /* the cross, inverted */
     bk_fill(s, 65, 31, 66, 31, 2);
@@ -889,7 +873,7 @@ static void bk_draw_hud(BkState *st)
 }
 
 /* Title (READY): dots, a dark band with the name in big light letters, a
- * box with the start note. 5 steps; 1 when done. */
+ * box with the start key. 5 steps; 1 when done. */
 #pragma FUNC_CANNOT_INLINE(bk_draw_title)
 #pragma CODE_SECTION(bk_draw_title, ".text")
 static uint32_t bk_draw_title(BkState *st)
@@ -919,67 +903,11 @@ static uint32_t bk_draw_title(BkState *st)
         }
         return 0u;
     }
-    bk_panel(s, 18, 33, 109, 60);
+    bk_panel(s, 18, 36, 109, 50);
     if (st->gen < BK_GEN_END) {
-        bk_str(s, 40, 37, "MAKING WORLD", 1);
+        bk_str(s, 40, 41, "MAKING WORLD", 1);
     } else {
-        x = bk_str(s, 32, 37, "PLAY", 1);
-        x = bk_note(s, x + 4, 37, st->map.b[BK_B_FWD].note, 1);
-        bk_str(s, x + 4, 37, "TO GO", 1);
-    }
-    bk_str(s, 34, 49, "DIG BUILD CRAFT", 1);
-    return 1u;
-}
-
-/* Learn / controls test screen, in 3 steps. */
-#pragma FUNC_CANNOT_INLINE(bk_draw_learn)
-#pragma CODE_SECTION(bk_draw_learn, ".text")
-static uint32_t bk_draw_learn(BkState *st)
-{
-    GpScreen *s = &st->scr;
-    int32_t x, w, y;
-    uint32_t i, t = st->learn.target, n;
-    float db;
-    if (st->step == 0u) {
-        gp_clear(s);
-        if (t) {
-            x = bk_str(s, 4, 2, "LEARN", 1);
-            bk_str(s, x + 4, 2, bk_bname[t - 1u], 1);
-            bk_str(s, 4, 9, "PLAY THE NOTE", 1);
-        } else if (st->saved_t) {
-            x = bk_str(s, 4, 2, bk_bname[st->ltarget], 1);
-            x = bk_str(s, x + 4, 2, "IS", 1);
-            bk_note(s, x + 4, 2, st->saved, 1);
-            bk_str(s, 4, 9, "SAVED", 1);
-        } else {
-            bk_str(s, 4, 2, "TEST", 1);
-        }
-        return 0u;
-    }
-    if (st->step == 1u) {
-        n = gp_pitch_note(&st->pitch);
-        bk_note(s, 4, 17, n, 2);
-        bk_panel(s, 40, 18, 123, 23);
-        if (t) {
-            w = (int32_t)((st->learn.count * 3336u) >> 16);  /* x 82 / GP_LEARN_N */
-            if (w > 82) w = 82;
-            if (w > 0) bk_fill(s, 41, 19, 40 + w, 22, 1);
-        }
-        bk_panel(s, 4, 28, 123, 32);
-        db = 3.0103f * gp_log2(st->pitch.e2 + 1e-12f);
-        w = (int32_t)((db + 80.0f) * 1.475f);
-        if (w > 118) w = 118;
-        if (w > 0) bk_fill(s, 5, 29, 4 + w, 31, 1);
-        x = (int32_t)((st->gate_db + 80.0f) * 1.475f) + 4;
-        bk_fill(s, x, 26, x, 34, 1);
-        return 0u;
-    }
-    _Pragma("UNROLL(1)")
-    for (i = 0u; i < GP_NBIND; i++) {
-        y = bk_by[i];
-        x = gp_char(s, bk_bx[i], y, bk_bshort[i], 2);
-        w = bk_note(s, x + 2, y, st->map.b[i].note, 2);
-        if (st->map.held & st->map.b[i].button) bk_fill(s, bk_bx[i] - 1, y - 1, w, y + 10, 2);
+        bk_str(s, 42, 41, "PRESS ENTER", 1);
     }
     return 1u;
 }
@@ -1015,13 +943,6 @@ static void bk_frame(BkState *st)
     st->rs = 1u;
 }
 
-GP_INLINE(bk_knob_set)
-static inline void bk_knob_set(const ZmFw *t, uint32_t slot, float *params, uint32_t k, uint32_t v)
-{
-    if (t) zm_set_col(t, slot, 2u + k, v);
-    params[5u + k] = (float)v * 0.01f;
-}
-
 /* ------------------------------------------------------------ audio */
 
 void Fx_SFX_ZoomCrft(unsigned int *ctx)
@@ -1033,7 +954,7 @@ void Fx_SFX_ZoomCrft(unsigned int *ctx)
     volatile unsigned int *arena = (volatile unsigned int *)(uintptr_t)ctx[3];
     uint32_t *info = (uint32_t *)_Fx_SFX_ZoomCrft_Info;
     uint32_t pic = (uint32_t)(uintptr_t)_Fx_SFX_ZoomCrft_Pic;
-    uint32_t now = TSCL, slot = (uint32_t)ctx[0], fw, own, sound, i, n, k, ti, done;
+    uint32_t now = TSCL, slot = (uint32_t)ctx[0], fw, own, sound, i, n, k, kp, kr, done;
     const ZmFw *t;
     BkState *st;
     int shown;
@@ -1052,14 +973,12 @@ void Fx_SFX_ZoomCrft(unsigned int *ctx)
         n = (uint32_t)((uintptr_t)st->vox - (uintptr_t)st) >> 2;
         _Pragma("UNROLL(1)")
         for (i = 0u; i < n; i++) w[i] = 0u;
-        gp_pitch_init(&st->pitch);
+        gp_keys_init(&st->keys);
         gp_scr_init(&st->scr, bk_tcalls, now);
         gp_scr_cover(info, pic);
         st->tgt = -1;
         st->tprev = -1;
-        st->look = 1u;
-        st->gate_db = -30.0f - 5.0f * (float)BK_SENS;
-        st->gate = gp_gate_db(st->gate_db);
+        st->ps = 0.0f; st->pc = 1.0f;
         st->magic0 = BK_MAGIC;
         st->magic1 = BK_MAGIC;
         return;
@@ -1071,11 +990,16 @@ void Fx_SFX_ZoomCrft(unsigned int *ctx)
     fw = st->fwc;
     t = fw ? &zm_fws[fw - 1u] : 0;
     own = t && slot < t->slots && ZM_U32(t->rec + 44u * slot + 4u) == BK_ID;
-    if (t && !own) return;
+    if (t && !own) { gp_keys_run(&st->keys, fw, 0u, 0); return; }   /* being replaced: the buttons go back to the OS */
 
     gp_scr_away(&st->scr, info, pic, now);
     shown = gp_scr_shown(&st->scr, t, fw, slot, info, pic, bk_tcalls);
     gp_scr_service(&st->scr, t, info, shown);
+    if (fw == ZM_FW_G1ON) {             /* the pedal's buttons: taken while the game is on and shown */
+        gp_keys_run(&st->keys, fw, GPK_ARROWS | GPK_MENU | GPK_RHYTHM | GPK_HOME | GPK_ENTER, shown && params[0] >= 0.5f);
+        gp_keys_take(&st->keys, &kp, &kr);
+        st->press |= kp;
+    }
     if (params[0] < 0.5f) return;       /* off */
 
     k = zm_knob(params[5u + BK_K_SEED], BK_SEED_MAX);
@@ -1090,21 +1014,6 @@ void Fx_SFX_ZoomCrft(unsigned int *ctx)
 
     sound = zm_knob(params[5u + BK_K_SOUND], BK_SOUND_MAX);
     st->item = zm_knob(params[5u + BK_K_ITEM], BK_ITEMS - 1u);
-    _Pragma("UNROLL(1)")
-    for (i = 0u; i < GP_NBIND; i++) {
-        k = zm_knob(params[5u + BK_K_BIND + i], GP_NOTE_N);
-        gp_bind_knob(&st->map, i, k, bk_btn[i]);
-        if (st->lk[i] != k + 1u) {
-            if (st->lk[i]) { gp_learn_start(&st->learn, i); st->lwin = BK_LWIN; }
-            st->lk[i] = k + 1u;
-        }
-    }
-    if (st->lwin && --st->lwin == 0u) gp_learn_start(&st->learn, GP_NBIND);
-
-    gp_pitch_run(&st->pitch, fx, st->gate);
-    gp_map_update(&st->map, &st->pitch);
-    st->press |= st->map.pressed;
-
     {                                   /* only the game sounds (the guitar muted) */
         float ph = st->sph, inc = st->sinc, v;
         float a = st->scalls ? st->samp * st->sgain : 0.0f;
@@ -1126,31 +1035,13 @@ void Fx_SFX_ZoomCrft(unsigned int *ctx)
     st->sgain = (float)(sound * sound) * 0.00175f;
     if (st->msg_c) st->msg_c--;
 
-    ti = st->learn.target;
-    n = gp_learn_run(&st->learn, &st->pitch);
-    if (n) {
-        k = gp_note_knob(n);
-        bk_knob_set(t, slot, params, BK_K_BIND + ti - 1u, k);
-        st->lk[ti - 1u] = k + 1u;
-        st->lwin = 0u;
-        st->ltarget = ti - 1u;
-        st->saved = n;
-        st->saved_t = BK_SAVED_T;
-    }
-
     if (!shown) return;
     st->calls++;
-    if (st->lwin || st->saved_t || st->mode == BK_READY) {
+    if (st->mode == BK_READY) {
         st->rs = 0u;                    /* the 3D view waits */
         if (st->scr.phase != GP_IDLE) return;
-        if (st->lwin || st->saved_t) {
-            st->press = 0u;
-            done = bk_draw_learn(st);
-            if (done && st->saved_t) st->saved_t--;
-        } else {
-            if (st->step == 0u) bk_tick(st);
-            done = bk_draw_title(st);
-        }
+        if (st->step == 0u) bk_tick(st);
+        done = bk_draw_title(st);
         if (done) { bk_submit(st); st->step = 0u; }
         else st->step++;
         return;
@@ -1186,14 +1077,6 @@ static inline int bk_cpy(char *s, const char *t)
     while (t[n]) { s[n] = t[n]; n++; }
     s[n] = 0;
     return n;
-}
-
-/* A button's note: "E2", "A#3", "--". */
-#pragma CODE_SECTION(GetString_BkNote, ".text")
-int GetString_BkNote(unsigned int v, char *s)
-{
-    bk_tcalls++;
-    return gp_note_name(v >= 1u && v <= GP_NOTE_N ? v + GP_NOTE_LO - 1u : 0u, s);
 }
 
 #pragma CODE_SECTION(GetString_BkItem, ".text")
