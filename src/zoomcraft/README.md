@@ -9,7 +9,10 @@ the G1on's OS); MS pedals not supported.
   1..99 = always the same world (turning Seed makes the new world at once).
   Your changes are kept in RAM only: a patch change or power cycle loses them.
 - **View:** ray-cast 3D at full screen resolution with ordered dithering for
-  grey levels. While you move the picture is a little coarser and sharpens
+  grey levels. The dither pattern changes every frame (a 4-frame cycle) and
+  the picture is refreshed about 50 times a second, so the greys look steadier
+  (temporal dithering); the scene itself updates about 24 times a second.
+  While you move the picture is a little coarser and sharpens
   when you stand still. Block edges, distance fog, a plain white
   sky. The looked-at block gets an
   outline. The block in your hand shows bottom left.

@@ -25,7 +25,10 @@
  * still, the other 3 pixels of each cell follow in the next frames (full
  * sharpness). Each ray is a 3D grid walk (DDA); the result is a grey level
  * 0..16 (block texture, face light, block edges, distance fog) that a
- * 4 x 4 ordered dither turns into pixels. The sky is plain white (no
+ * 4 x 4 ordered dither turns into pixels. The dither runs on its own, ~50
+ * times a second, on the latest grey levels, its thresholds shifted a step
+ * every frame (4-frame cycle: temporal dithering, steadier greys); the rays
+ * go on in between (a new picture every ~20 frames a second). The sky is plain white (no
  * dither), the looked-at block gets an outline and
  * cracks while it is dug. The block in your hand shows bottom left.
  *
@@ -54,7 +57,7 @@ extern unsigned int _Fx_SFX_ZoomCrft_Pic[];
 
 #pragma CODE_SECTION(Fx_SFX_ZoomCrft, ".audio")
 
-#define BK_MAGIC    0x424B4135u         /* "BKA5"; new value on any state layout change */
+#define BK_MAGIC    0x424B4136u         /* "BKA6"; new value on any state layout change */
 #define BK_FXID     529u
 #define BK_ID       ((7u << 24) | BK_FXID)  /* own slot record word +4 */
 #define BK_TOP_FREE 512u                /* arena end kept free (midibus port, fxinfo block) */
@@ -82,6 +85,7 @@ extern unsigned int _Fx_SFX_ZoomCrft_Pic[];
 #define BK_NR       1536u
 #define BK_RAYS     8u                  /* rays per audio call */
 #define BK_PACK     8u                  /* screen columns dithered per call */
+#define BK_GAP      110u                /* calls between posted frames: ~50 a second (the library's GP_GAP is 184) */
 #define BK_STEPS    48                  /* grid steps a ray may take */
 #define BK_MAXD     20.0f               /* blocks a ray sees */
 #define BK_FOG0     12.0f               /* fog starts here .. */
@@ -118,7 +122,8 @@ typedef struct {
     uint32_t mode;
     uint32_t seed, gen, sk;             /* world seed, generation step, Seed knob as last seen (+1) */
     uint32_t calls;                     /* calls since the last tick (shown, on) */
-    uint32_t rs, ri;                    /* render stage (0 tick, 1 rays, 2 dither), ray / column */
+    uint32_t rs, ri;                    /* render stage (0 tick, 1 rays), ray */
+    uint32_t dc, fph, rdy, psince;      /* next column to dither, frames sent (the dither's phase), a ray frame is done, `since` last call */
     uint32_t ph, full;                  /* pixel of each 2 x 2 cell this frame, 1 = fill the cell */
     uint32_t item, cmode;               /* block to place, arrows: 0 move, 1 camera */
     float px, py, pz, vy;               /* feet; y up */
@@ -583,7 +588,7 @@ static void bk_rays(BkState *st, uint32_t n)
 static void bk_dither(BkState *st, uint32_t x0)
 {
     volatile uint8_t *f = st->scr.frame;
-    uint32_t x, b, i, y, v, g;
+    uint32_t x, b, i, y, v, g, off = (st->fph & 3u) << 2;   /* Bayer thresholds shifted by the frame: a 4-frame cycle */
     _Pragma("UNROLL(1)")
     for (x = x0; x < x0 + BK_PACK; x++)
         _Pragma("UNROLL(1)")
@@ -593,7 +598,7 @@ static void bk_dither(BkState *st, uint32_t x0)
             for (i = 0u; i < 8u; i++) {
                 y = 8u * b + i;
                 g = st->shade[(y - 8u) * BK_VW + x];
-                if (g > bk_bayer[((y & 3u) << 2) | (x & 3u)]) v |= 1u << i;
+                if (g > ((bk_bayer[((y & 3u) << 2) | (x & 3u)] + off) & 15u)) v |= 1u << i;
             }
             f[b * GP_W + x] = (uint8_t)v;
         }
@@ -995,6 +1000,8 @@ void Fx_SFX_ZoomCrft(unsigned int *ctx)
     gp_scr_away(&st->scr, info, pic, now);
     shown = gp_scr_shown(&st->scr, t, fw, slot, info, pic, bk_tcalls);
     gp_scr_service(&st->scr, t, info, shown);
+    if (st->scr.since < st->psince && BK_GAP < GP_GAP) st->scr.since = GP_GAP - BK_GAP;   /* a frame was just posted: the next one sooner */
+    st->psince = st->scr.since;
     if (fw == ZM_FW_G1ON) {             /* the pedal's buttons: taken while the game is on and shown */
         gp_keys_run(&st->keys, fw, GPK_ARROWS | GPK_MENU | GPK_RHYTHM | GPK_HOME | GPK_ENTER, shown && params[0] >= 0.5f);
         gp_keys_take(&st->keys, &kp, &kr);
@@ -1039,6 +1046,8 @@ void Fx_SFX_ZoomCrft(unsigned int *ctx)
     st->calls++;
     if (st->mode == BK_READY) {
         st->rs = 0u;                    /* the 3D view waits */
+        st->rdy = 0u;
+        st->dc = 0u;
         if (st->scr.phase != GP_IDLE) return;
         if (st->step == 0u) bk_tick(st);
         done = bk_draw_title(st);
@@ -1047,24 +1056,24 @@ void Fx_SFX_ZoomCrft(unsigned int *ctx)
         return;
     }
     st->step = 0u;
+    if (st->scr.phase == GP_IDLE && st->rdy) {  /* the screen, up to ~50 times a second: the latest grey levels */
+        if (st->dc < GP_W) {                    /* dithered with this frame's phase (a call each, instead of rays), */
+            bk_dither(st, st->dc);
+            st->dc += BK_PACK;
+            return;
+        }
+        bk_draw_hud(st);                        /* then the lines, and out */
+        bk_submit(st);
+        st->dc = 0u;
+        st->fph++;
+        return;
+    }
     if (st->rs == 0u) {                 /* game step, camera, the rays start */
         bk_frame(st);
         return;
     }
-    if (st->rs == 1u) {                 /* rays: also while the last frame is sent */
-        bk_rays(st, BK_RAYS);
-        if (st->ri >= BK_NR) { st->ri = 0u; st->rs = 2u; }
-        return;
-    }
-    if (st->scr.phase != GP_IDLE) return;
-    if (st->ri < GP_W) {                /* dither into the frame, then the lines and out */
-        bk_dither(st, st->ri);
-        st->ri += BK_PACK;
-        return;
-    }
-    bk_draw_hud(st);
-    bk_submit(st);
-    st->rs = 0u;
+    bk_rays(st, BK_RAYS);               /* rays: also while the last frame is sent */
+    if (st->ri >= BK_NR) { st->ri = 0u; st->rs = 0u; st->rdy = 1u; }
 }
 
 /* ------------------------------------------------------------ knob texts */
