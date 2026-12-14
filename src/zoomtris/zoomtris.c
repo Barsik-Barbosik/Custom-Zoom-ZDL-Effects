@@ -823,7 +823,7 @@ static void zt_draw_title(ZtState *st, uint32_t part)
         return;
     }
     if (st->wait >= ZT_TSHOW) return;                      /* hidden half of the blink */
-    zt_play(st, 33, " TO START", part - 1u);
+    zt_play(st, 32, " TO START", part - 1u);
 }
 
 /* Unit u of the game screen: the background and walls, the framed boxes
@@ -1165,7 +1165,7 @@ void Fx_SFX_ZoomTris(unsigned int *ctx)
             if (st->bcalls == 0u) {
                 if (st->bpos < ZT_BASS_N) {
                     if (!(st->bpos & 3u)) st->kenv = 1.0f;         /* one drum at a time: kick, hat, snare, hat, ... */
-                    else if (st->bpos & 1u) st->henv = 1.0f;
+                    else if ((st->bpos & 1u) && (st->bpos >> 2) != 7u) st->henv = 1.0f;   /* the fill (eighths 29..31): three snares, no hats */
                     else st->senv = 1.0f;
                     st->binc = zt_bhz[st->bpos >> 3] * ((st->bpos >> 2) == 7u ? zt_bfill[st->bpos & 3u] : (st->bpos & 1u) ? 2.0f : 1.0f);
                     st->bpos++;

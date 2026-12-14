@@ -1,5 +1,23 @@
 # Changelog
 
+## release-2026-12-14 (second): ZoomTris 1.11.0
+
+ZoomTris only (the other effects of the earlier releases are unchanged).
+ZDL header: ZoomTris `1.11`, effect id SFX 528.
+
+| File | Size | Flash blocks | DSP cost | sha256 |
+|---|---|---|---|---|
+| `ZoomTris.ZDL` | 21,406 B | 6 | 40 | `80d296458014eae19415f054808fe02b092a2df948877a3f11df5c7490429743` |
+
+Tested on the B1Xon 1.30; untested on other pedals.
+
+### ZoomTris 1.11.0
+
+- New title picture (logo), and the blinking "PLAY <note> TO START" text
+  sits 1 pixel higher.
+- The drum fill in the middle of the tune (bar 4) is three snare hits in
+  place of hat, snare, hat.
+
 ## release-2026-12-14: ZoomTris 1.10.0, SongBox 1.19.0, MelodyBox 1.12.0, SndBank2 1.0.1, DrumBox 1.17.1
 
 New effect **SndBank2** (the 127-sound bank), updated SongBox and MelodyBox

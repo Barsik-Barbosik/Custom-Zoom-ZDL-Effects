@@ -88,7 +88,7 @@ def build(out_zdl: Path, nop: bool = False, defines: list = ()) -> None:
         params=params_from_manifest(params),
         obj_path=obj,
         output_path=out_zdl,
-        fxid_version=b"1.10",
+        fxid_version=b"1.11",
         flags_byte=1,
         screen_image=make_screen(),
         # no firmware knobs on the picture: own blank 1x1 knob graphic (11 frames)
