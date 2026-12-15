@@ -8,17 +8,15 @@
  * your changes are gone after a patch switch or a power cycle.
  *
  * Play (G1on family; the pedal's buttons are taken while the effect is on and
- * shown): ENTER toggles what the arrows do. MOVE (the start): UP / DOWN walk
- * forward / back, LEFT / RIGHT strafe. CAM: UP / DOWN tilt the view smoothly,
+ * shown): the arrows walk: UP / DOWN forward / back, LEFT / RIGHT strafe.
+ * Hold HOME and the arrows turn the camera: UP / DOWN tilt the view smoothly,
  * LEFT / RIGHT turn. One-block steps are climbed by themselves; walking
  * against a higher wall jumps up to 2 blocks; in water you swim slowly and
- * walking against the bank climbs out. HOME jumps, MENU digs the block in
+ * walking against the bank climbs out. ENTER jumps, MENU digs the block in
  * the middle of the view (hold; harder blocks take longer), RHYTHM places the
- * block chosen with the Item knob against the one looked at. Crafting is
- * automatic: placing an item you have none of makes it from its parts if you
- * have them (Wood -> 4 Plank, 2 Stone -> Brick, 2 Sand + Plank -> Glass,
- * 4 Ore -> Gold), else a low buzz. Turning starts slow (aiming) and speeds up
- * while held.
+ * block chosen with the Item knob against the one looked at. Sandbox: no
+ * inventory, no crafting, every block is always there to place. Turning starts
+ * slow (aiming) and speeds up while held.
  *
  * View: 128 x 56 pixels (screen rows 0..55, no top line), one ray per pixel, 1/4 of them a frame: while the
  * view moves each ray fills its 2 x 2 cell (sharp enough, quick); standing
@@ -59,7 +57,7 @@ extern unsigned int _Fx_SFX_ZoomCrft_Pic[];
 
 #pragma CODE_SECTION(Fx_SFX_ZoomCrft, ".audio")
 
-#define BK_MAGIC    0x424B4137u         /* "BKA7"; new value on any state layout change */
+#define BK_MAGIC    0x424B4138u         /* "BKA8"; new value on any state layout change */
 #define BK_FXID     529u
 #define BK_ID       ((7u << 24) | BK_FXID)  /* own slot record word +4 */
 #define BK_TOP_FREE 512u                /* arena end kept free (midibus port, fxinfo block) */
@@ -67,7 +65,7 @@ extern unsigned int _Fx_SFX_ZoomCrft_Pic[];
 #define BK_K_ITEM   0u                  /* knobs, 0-based */
 #define BK_K_SEED   1u
 #define BK_K_SOUND  2u
-#define BK_ITEMS    8u
+#define BK_ITEMS    11u
 #define BK_SEED_MAX 99u
 #define BK_SOUND_MAX 10u
 
@@ -123,7 +121,7 @@ enum { BK_READY, BK_PLAY };
 enum { B_AIR, B_GRASS, B_DIRT, B_STONE, B_WOOD, B_LEAF, B_SAND, B_ORE, B_PLANK,
        B_BRICK, B_GLASS, B_GOLD, B_ROCK, B_WATER, B_N };
 /* sounds: chains in bk_seg */
-enum { BK_S_STEP = 1, BK_S_HIT = 2, BK_S_BREAK = 3, BK_S_PLACE = 4, BK_S_CRAFT = 5,
+enum { BK_S_STEP = 1, BK_S_HIT = 2, BK_S_BREAK = 3, BK_S_PLACE = 4,
        BK_S_LAND = 7, BK_S_FAIL = 8 };
 
 typedef struct {
@@ -137,7 +135,7 @@ typedef struct {
     uint32_t rs, ri;                    /* render stage (0 tick, 1 rays), ray */
     uint32_t dc, fph, rdy, psince;      /* next column to dither, frames sent (the dither's phase), a ray frame is done, `since` last call */
     uint32_t ph, full;                  /* pixel of each 2 x 2 cell this frame, 1 = fill the cell, 2 = fill 2 x 1, 3 = no fill, every pixel a ray */
-    uint32_t item, cmode;               /* block to place, arrows: 0 move, 1 camera */
+    uint32_t item, cmode;               /* block to place, arrows: 0 move, 1 camera (HOME held) */
     float px, py, pz, vy;               /* feet; y up */
     float yc, ys;                       /* yaw: cos, sin */
     float pc, ps;                       /* pitch: cos, sin */
@@ -151,7 +149,6 @@ typedef struct {
     float prog, hitt;                   /* dig progress 0..1, time to the next hit sound */
     uint32_t sseg, scalls, sprio;
     float sph, sinc, smul, samp, sdec, sgain;
-    uint16_t inv[B_N];
     uint32_t shj[4], shn, shc;          /* columns to redo after a dug / placed block: cells, count, step of the first */
     uint8_t shade[BK_VW * BK_VH];       /* grey per pixel, 0 light .. 16 dark */
     GpKeys keys;
@@ -170,45 +167,13 @@ typedef struct { int32_t c, p, ix, iy, iz, sx, sz; uint32_t face; float t, u, v;
 /* Knob-text calls (G1on: a knob page is on screen). The only global. */
 static volatile uint32_t bk_tcalls = 0;
 
-/* Block looks, 8 x 8 textures: a pattern is 8 rows of 8 nibbles (column c =
- * bits 4c..4c+3, row 0 at the top), each nibble the darkness added to the
- * side's / top's base grey. Per block: side base, top base, side pattern, top
- * pattern, side mean, top mean (the grey a texture fades to when a texel is
- * under a pixel). */
-typedef struct { uint8_t sb, tb, sp, tp, ms, mt; } BkTex;
-static const uint32_t bk_tex[15][8] = {
-    { 0x00000000u, 0x00100010u, 0x33333333u, 0x00000200u, 0x01000000u, 0x00000020u, 0x00200000u, 0x00000001u },
-    { 0x00100000u, 0x00000010u, 0x10000000u, 0x00001000u, 0x00000001u, 0x00100000u, 0x00000100u, 0x01000000u },
-    { 0x00000200u, 0x01000000u, 0x00000020u, 0x00200000u, 0x00000001u, 0x20001000u, 0x00000000u, 0x00100002u },
-    { 0x00000000u, 0x03000010u, 0x00000000u, 0x00000300u, 0x10000000u, 0x00000001u, 0x00300000u, 0x00000100u },
-    { 0x00300030u, 0x00300030u, 0x03000300u, 0x00300030u, 0x00300030u, 0x03000300u, 0x00300030u, 0x00300030u },
-    { 0x00000000u, 0x03333330u, 0x03000030u, 0x03033030u, 0x03033030u, 0x03000030u, 0x03333330u, 0x00000000u },
-    { 0x30000300u, 0x00300003u, 0x00003000u, 0x03000030u, 0x00030000u, 0x00003003u, 0x00300000u, 0x30000030u },
-    { 0x00000000u, 0x00001000u, 0x10000000u, 0x00000000u, 0x00000010u, 0x00100000u, 0x00000000u, 0x00000100u },
-    { 0x00000000u, 0x03000010u, 0x00006600u, 0x00006600u, 0x10000000u, 0x06600001u, 0x06600000u, 0x00000100u },
-    { 0x55555555u, 0x00500000u, 0x00500010u, 0x00500000u, 0x55555555u, 0x00000050u, 0x01000050u, 0x00000050u },
-    { 0x77777777u, 0x70007000u, 0x70007000u, 0x70007000u, 0x77777777u, 0x00700070u, 0x00700070u, 0x00700070u },
-    { 0x88888888u, 0x80000008u, 0x80000008u, 0x80000008u, 0x80000008u, 0x80000008u, 0x80000008u, 0x88888888u },
-    { 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u },
-    { 0x00000200u, 0x00002020u, 0x00200000u, 0x02020000u, 0x00000002u, 0x00000000u, 0x00002000u, 0x00020200u },
-    { 0x00000000u, 0x00003333u, 0x00000000u, 0x33330000u, 0x00000000u, 0x00003333u, 0x00000000u, 0x33330000u },
-};
-static const BkTex bk_tx[B_N] = {
-    { 0, 0, 0, 0, 0, 0 },  /* air */
-    { 6, 4, 0, 1, 7, 4 },  /* grass */
-    { 6, 6, 2, 2, 6, 6 },  /* dirt */
-    { 5, 5, 3, 3, 5, 5 },  /* stone */
-    { 7, 4, 4, 5, 8, 5 },  /* wood */
-    { 7, 7, 6, 6, 8, 8 },  /* leaf */
-    { 2, 2, 7, 7, 2, 2 },  /* sand */
-    { 5, 5, 8, 8, 6, 6 },  /* ore */
-    { 3, 3, 9, 9, 5, 5 },  /* plank */
-    { 3, 3, 10, 10, 6, 6 },  /* brick */
-    { 1, 1, 11, 11, 5, 5 },  /* glass */
-    { 6, 5, 12, 12, 6, 5 },  /* gold */
-    { 11, 11, 13, 13, 11, 11 },  /* rock */
-    { 5, 4, 14, 14, 6, 5 },  /* water */
-};
+/* Block looks, 8 x 8 textures (drawn in textures.png; build.py makes
+ * zoomcraft_tex.h from it): a pattern is 8 rows of 8 nibbles (column c =
+ * bits 4c..4c+3, row 0 at the top), each nibble the block's grey there before
+ * lighting. Per block: side pattern, top pattern, side mean, top mean (the grey
+ * a texture fades to when a texel is under a pixel). */
+typedef struct { uint8_t sp, tp, ms, mt; } BkTex;
+#include "zoomcraft_tex.h"
 
 /* Hills on the horizon: the ridge's height (direction y x 1000) per turn
  * angle (256 columns), a near and a far range. */
@@ -260,23 +225,13 @@ static const int8_t bk_fb[4][6] = {
     { 1, 0, 0,  0, 0, 1 },
 };
 
-/* Dig speed (1 / seconds; 0 = can't) and what a dug block gives. */
+/* Dig speed (1 / seconds; 0 = can't). */
 static const float bk_rate[B_N] = { 0.0f, 2.5f, 2.5f, 0.8f, 1.2f, 5.0f, 3.0f, 0.6f, 1.5f, 0.7f, 2.0f, 0.5f, 0.0f, 0.0f };
-static const uint8_t bk_drop[B_N] = { 0, B_DIRT, B_DIRT, B_STONE, B_WOOD, 0, B_SAND, B_ORE, B_PLANK, B_BRICK, B_GLASS, B_GOLD, 0, 0 };
 static const char bk_name[B_N][6] = { "", "GRASS", "DIRT", "STONE", "WOOD", "LEAF", "SAND", "ORE", "PLANK", "BRICK", "GLASS", "GOLD", "ROCK", "WATER" };
 
 /* Item knob: the blocks you can place, and their knob texts. */
-static const uint8_t bk_items[BK_ITEMS] = { B_DIRT, B_STONE, B_WOOD, B_PLANK, B_BRICK, B_GLASS, B_SAND, B_GOLD };
-static const char bk_iname[BK_ITEMS][6] = { "Dirt", "Stone", "Wood", "Plank", "Brick", "Glass", "Sand", "Gold" };
-
-/* Recipes: out, count made, part a x na, part b x nb. */
-typedef struct { uint8_t out, n, a, na, b, nb; } BkRecipe;
-static const BkRecipe bk_rec[4] = {
-    { B_PLANK, 4, B_WOOD, 1, 0, 0 },
-    { B_BRICK, 1, B_STONE, 2, 0, 0 },
-    { B_GLASS, 1, B_SAND, 2, B_PLANK, 1 },
-    { B_GOLD, 1, B_ORE, 4, 0, 0 },
-};
+static const uint8_t bk_items[BK_ITEMS] = { B_GRASS, B_DIRT, B_STONE, B_WOOD, B_LEAF, B_SAND, B_ORE, B_PLANK, B_BRICK, B_GLASS, B_GOLD };
+static const char bk_iname[BK_ITEMS][6] = { "Grass", "Dirt", "Stone", "Wood", "Leaf", "Sand", "Ore", "Plank", "Brick", "Glass", "Gold" };
 
 /* Pitch limits (sin, cos): up 48 degrees, down 64 degrees. */
 #define BK_PS_UP    0.7431f
@@ -302,8 +257,8 @@ static const BkSeg bk_seg[9] = {
     { 900.0f,  0.995f,  120u,  0u, 1u, 0.97f },    /* 2 dig hit */
     { 320.0f,  0.993f,  600u,  0u, 2u, 0.993f },   /* 3 block breaks: a falling blip */
     { 200.0f,  0.997f,  300u,  0u, 2u, 0.985f },   /* 4 placed: a thud */
-    { 660.0f,  1.0f,    400u,  6u, 3u, 0.997f },   /* 5 crafted: two notes up */
-    { 990.0f,  1.0f,    900u,  0u, 3u, 0.997f },
+    { 0.0f,    1.0f,    0u,    0u, 0u, 1.0f },     /* 5 unused */
+    { 0.0f,    1.0f,    0u,    0u, 0u, 1.0f },     /* 6 unused */
     { 120.0f,  0.996f,  220u,  0u, 1u, 0.98f },    /* 7 landed from a fall */
     { 150.0f,  1.0f,    400u,  0u, 1u, 0.995f },   /* 8 can't: a low buzz */
 };
@@ -315,19 +270,6 @@ static const BkSeg bk_seg[9] = {
 static int32_t bk_str(GpScreen *s, int32_t x, int32_t y, const char *t, int32_t k)
 {
     return gp_text(s, x, y, t, k);
-}
-
-#pragma FUNC_CANNOT_INLINE(bk_num)
-#pragma CODE_SECTION(bk_num, ".text")
-static int32_t bk_num(GpScreen *s, int32_t x, int32_t y, uint32_t v)
-{
-    return gp_num(s, x, y, v, 1u, 1);
-}
-
-GP_INLINE(bk_digits)
-static inline int32_t bk_digits(uint32_t v)
-{
-    return v >= 100u ? 3 : v >= 10u ? 2 : 1;
 }
 
 #pragma FUNC_CANNOT_INLINE(bk_fill)
@@ -608,9 +550,6 @@ static void bk_gen(BkState *st, uint32_t g)
     st->tgt = -1;
     st->tprev = -1;
     st->prog = 0.0f;
-    _Pragma("UNROLL(1)")
-    for (r = 0u; r < B_N; r++) st->inv[r] = 0u;
-    st->inv[B_DIRT] = 8u;
 }
 
 /* The block at x, y, z: outside the sides and below = bedrock, above = air. */
@@ -871,8 +810,7 @@ static int32_t bk_hitgrey(const BkState *st, uint32_t blk, const BkHit *h, float
         if (t > 8.8889f) {                                  /* a texel under a pixel: no pattern (no shimmer) */
             d = top ? x->mt : x->ms;
         } else {
-            d = (top ? x->tb : x->sb) +
-                (int32_t)(bk_tex[top ? x->tp : x->sp][(uint32_t)(int32_t)(v * 8.0f) & 7u] >> (4u * ((uint32_t)(int32_t)(u * 8.0f) & 7u)) & 15u);
+            d = (int32_t)(bk_tex[top ? x->tp : x->sp][(uint32_t)(int32_t)(v * 8.0f) & 7u] >> (4u * ((uint32_t)(int32_t)(u * 8.0f) & 7u)) & 15u);
         }
         d += face == 1u ? 0 : face == 0u ? 2 : face == 2u ? 4 : 6;
     }
@@ -981,26 +919,7 @@ static void bk_camera(BkState *st)
     k[9] = -c * sp; k[10] = cp; k[11] = -s * sp;
 }
 
-/* Make item `it` from its parts: 1 done, 0 not. */
-#pragma FUNC_CANNOT_INLINE(bk_craft)
-#pragma CODE_SECTION(bk_craft, ".text")
-static uint32_t bk_craft(BkState *st, uint32_t it)
-{
-    const BkRecipe *r;
-    uint32_t i;
-    _Pragma("UNROLL(1)")
-    for (i = 0u; i < 4u; i++) {
-        r = &bk_rec[i];
-        if (r->out != it) continue;
-        if (st->inv[r->a] < r->na || (r->b && st->inv[r->b] < r->nb)) return 0u;
-        st->inv[r->a] -= r->na;
-        if (r->b) st->inv[r->b] -= r->nb;
-        st->inv[it] += r->n;
-        bk_sound(st, BK_S_CRAFT);
-        return 1u;
-    }
-    return 0u;
-}
+
 
 /* One game step per frame; movement scaled by the time since the last. */
 #pragma FUNC_CANNOT_INLINE(bk_tick)
@@ -1017,10 +936,7 @@ static void bk_tick(BkState *st)
         if ((press & (GPK_ENTER | GPK_RHYTHM)) && st->gen >= BK_GEN_END) st->mode = BK_PLAY;
         return;
     }
-    if (press & GPK_ENTER) {            /* what the arrows do */
-        st->cmode ^= 1u;
-        bk_sound(st, BK_S_STEP);
-    }
+    st->cmode = (held & GPK_HOME) ? 1u : 0u;       /* what the arrows do: HOME held = camera */
     if (st->cmode && (held & (GPK_UP | GPK_DOWN)) && !((held & GPK_UP) && (held & GPK_DOWN))) {
         a = BK_TILT * dt;               /* tilt: small-angle rotation, renormalised, clamped */
         if (held & GPK_DOWN) a = -a;
@@ -1035,7 +951,7 @@ static void bk_tick(BkState *st)
         if (st->ps > BK_PS_UP) { st->ps = BK_PS_UP; st->pc = BK_PC_UP; }
         if (st->ps < BK_PS_DN) { st->ps = BK_PS_DN; st->pc = BK_PC_DN; }
     }
-    if (st->cmode && (held & (GPK_LEFT | GPK_RIGHT))) {  /* turn (CAM mode): slow, then faster; small-angle rotation, renormalised */
+    if (st->cmode && (held & (GPK_LEFT | GPK_RIGHT))) {  /* turn (HOME held): slow, then faster; small-angle rotation, renormalised */
         st->turnt += dt;
         a = BK_TURN0 + BK_TURNK * st->turnt;
         if (a > BK_TURN1) a = BK_TURN1;
@@ -1084,7 +1000,7 @@ static void bk_tick(BkState *st)
     } else {
         st->push = 0.0f;
     }
-    if ((press & GPK_HOME) && st->ground && !swim) { st->vy = BK_JUMP; st->ground = 0u; }
+    if ((press & GPK_ENTER) && st->ground && !swim) { st->vy = BK_JUMP; st->ground = 0u; }
     st->vy -= (swim ? 5.0f : BK_GRAV) * dt;                 /* gravity (water: slow sinking) */
     if (st->vy < (swim ? -2.5f : -12.0f)) st->vy = swim ? -2.5f : -12.0f;
     ny = st->py + st->vy * dt;
@@ -1116,8 +1032,6 @@ static void bk_tick(BkState *st)
         st->hitt -= dt;
         if (st->hitt <= 0.0f) { st->hitt = 0.25f; bk_sound(st, BK_S_HIT); }
         if (st->prog >= 1.0f) {
-            it = bk_drop[st->tblk];
-            if (it && st->inv[it] < 999u) st->inv[it]++;
             bk_occ(st, (uint32_t)st->tgt, -1);
             st->vox[st->tgt] = B_AIR;
             bk_shdirty(st, (uint32_t)st->tgt);
@@ -1133,7 +1047,7 @@ static void bk_tick(BkState *st)
 
     if ((press & GPK_RHYTHM) && st->tprev >= 0) {                                /* place (also into water) */
         it = bk_items[st->item];
-        if (st->inv[it] || bk_craft(st, it)) {
+        {
             x = (uint32_t)st->tprev & 63u;
             z = ((uint32_t)st->tprev >> 6) & 63u;
             y = (uint32_t)st->tprev >> 12;
@@ -1145,24 +1059,21 @@ static void bk_tick(BkState *st)
                 if (!st->vox[st->tprev]) bk_occ(st, (uint32_t)st->tprev, 1);
                 st->vox[st->tprev] = (uint8_t)it;
                 bk_shdirty(st, (uint32_t)st->tprev);
-                st->inv[it]--;
                 bk_sound(st, BK_S_PLACE);
             }
-        } else {
-            bk_sound(st, BK_S_FAIL);
         }
     }
 }
 
 /* ------------------------------------------------------------ screens */
 
-/* The cross is 12 pixels; (x, y) are the coordinates before the view's centre shift. */
+/* The cross is 10 pixels (centre light, arms 1 pixel above / below); (x, y) are the coordinates before the view's centre shift. */
 #pragma FUNC_CANNOT_INLINE(bk_cross)
 #pragma CODE_SECTION(bk_cross, ".text")
 static uint32_t bk_cross(int32_t x, int32_t y)
 {
-    if (y == 31) return x == 61 || x == 62 || x == 65 || x == 66;
-    return (x == 63 || x == 64) && (y == 29 || y == 30 || y == 32 || y == 33);
+    if (y == 31) return x >= 61 && x <= 66;
+    return (x == 63 || x == 64) && (y == 30 || y == 32);
 }
 
 /* The bottom line, the dig bar and the cross in the middle (the view takes
@@ -1183,15 +1094,9 @@ static void bk_draw_hud(BkState *st)
         const char *nm = bk_name[it];
         _Pragma("UNROLL(1)")
         while (nm[wd]) wd++;
-        wd = 4 * wd + 4 + 4 * bk_digits(st->inv[it]);
-        if (it == B_GOLD) wd += 6 + 12 + 4 + 4 * bk_digits(st->inv[B_ORE]);
+        wd = 4 * wd;
         n = (132 - wd) >> 1;
-        x = bk_str(s, n, 58, nm, 1);
-        x = bk_num(s, x + 4, 58, st->inv[it]);
-        if (it == B_GOLD) {
-            x = bk_str(s, x + 6, 58, "ORE", 1);
-            bk_num(s, x + 4, 58, st->inv[B_ORE]);
-        }
+        bk_str(s, n, 58, nm, 1);
     }
     if (st->prog > 0.0f) {              /* under the cross */
         bk_fill(s, 48, 34, 80, 39, 0);

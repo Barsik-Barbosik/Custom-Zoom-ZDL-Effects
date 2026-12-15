@@ -4,7 +4,7 @@
   python -B src/zoomcraft/build.py --nop --out P    # knobs and cover only, the audio call is a NOP
 
 Played with the pedal's buttons (G1on family): arrows move / turn / tilt,
-ENTER toggles move / camera, MENU dig, RHYTHM place, HOME jump.
+HOME held + arrows = camera, MENU dig, RHYTHM place, ENTER jump.
 Knobs: 1 Item (block to place), 2 Seed (Rnd / 1..99: the world), 3 Level
 (sound volume, Off / 1..10). The game draws the whole screen: the firmware's knobs
 are a blank 1x1 graphic in the corners (columns 1, 126, 127 of the top row
@@ -17,9 +17,11 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
 PROJECT = HERE.parent.parent                            # Custom-Zoom-ZDL/
 sys.path.insert(0, str(PROJECT / "build"))            # linker, screen_image, zdl_build
 
+import textures  # noqa: E402
 from screen_image import Canvas  # noqa: E402
 from zdl_build import compile_c, encode_rle, link_common  # noqa: E402
 
@@ -76,10 +78,11 @@ def build(out_zdl: Path, nop: bool = False, defines: tuple = ()) -> None:
                 "getstr": getstr}
 
     params = [
-        knob("Item", 7, "GetString_BkItem", 0),         # Dirt .. Gold
+        knob("Item", 10, "GetString_BkItem", 0),        # Grass .. Gold
         knob("Seed", 99, "GetString_BkSeed", 0),        # world: Rnd (new each load), 1..99 (always the same)
         knob("Level", 10, "GetString_BkSnd", 5),        # game sounds: Off, 1..10 (gain = k^2 x 0.00175)
     ]
+    textures.write_header()                             # textures.png -> zoomcraft_tex.h
     obj = HERE / "zoomcraft.obj"
     compile_c(HERE / "zoomcraft.c", obj, include=[ZMENU, GAMEPAD], space=SPACE, defines=list(defines))
     link(LinkerConfig(
@@ -90,7 +93,7 @@ def build(out_zdl: Path, nop: bool = False, defines: tuple = ()) -> None:
         params=params_from_manifest(params),
         obj_path=obj,
         output_path=out_zdl,
-        fxid_version=b"0.04",
+        fxid_version=b"0.05",
         flags_byte=1,
         screen_image=make_screen(),
         # no firmware knobs on the picture: own blank 1x1 knob graphic (11 frames)

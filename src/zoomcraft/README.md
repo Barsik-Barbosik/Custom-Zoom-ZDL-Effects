@@ -1,7 +1,7 @@
 # ZoomCraft (SFX 529, effect name ZoomCrft)
 
 A 3D block world on the effect's screen, played with the pedal's buttons: explore,
-dig blocks, craft and build. G1on family only (the buttons are read from
+dig blocks and build. G1on family only (the buttons are read from
 the G1on's OS); MS pedals not supported.
 
 - **World:** 64 x 64 blocks, 24 high: hills, stone and ore below, caves,
@@ -26,10 +26,10 @@ the G1on's OS); MS pedals not supported.
 
   | Button | What |
   |---|---|
-  | ENTER | toggle what the arrows do: MOVE (start) or CAM (a click sounds) |
-  | UP / DOWN | MOVE: walk forward / back (back is slower). CAM: tilt the view smoothly, up to 48 degrees up and 64 down |
-  | LEFT / RIGHT | MOVE: strafe left / right. CAM: turn the view (starts slow for aiming, speeds up while held) |
-  | HOME | jump |
+  | HOME | hold it and the arrows turn the camera (release: the arrows walk again) |
+  | UP / DOWN | walk forward / back (back is slower). With HOME held: tilt the view smoothly, up to 48 degrees up and 64 down |
+  | LEFT / RIGHT | strafe left / right. With HOME held: turn the view (starts slow for aiming, speeds up while held) |
+  | ENTER | jump |
   | MENU | dig (hold); harder blocks take longer, bedrock can't be dug |
   | RHYTHM / LOOPER | place the Item block against the block you look at (also into water) |
 
@@ -37,16 +37,23 @@ the G1on's OS); MS pedals not supported.
   wall jumps (up to 2 blocks); in water you swim slowly and walking against the
   bank climbs out.
 
-- **Craft:** automatic. Placing an item you have none of makes it from its
-  parts: Wood -> 4 Plank, 2 Stone -> Brick, 2 Sand + 1 Plank -> Glass,
-  4 Ore -> Gold. If parts are missing, a low buzz sounds.
-- **Sounds:** steps, digging, breaking, placing, crafting. While the effect is
+- **Sandbox:** no inventory and no crafting: every block is always there to
+  place, as many as you like.
+- **Sounds:** steps, digging, breaking, placing. While the effect is
   on, the guitar is muted.
 
 | Knob | What |
 |---|---|
-| Item | the block to place: Dirt, Stone, Wood, Plank, Brick, Glass, Sand, Gold |
+| Item | the block to place: Grass, Dirt, Stone, Wood, Leaf, Sand, Ore, Plank, Brick, Glass, Gold |
 | Seed | the world: Rnd, 1..99 |
 | Level | sound volume (Off, 1..10) |
 
 Built on the gamepad library (`src/common/gamepad/`).
+
+## Block textures
+
+`textures.png` (16 x 104, grayscale, edit at 1x) holds every block's 8 x 8
+look: 13 blocks one under the other (Grass, Dirt, Stone, Wood, Leaf, Sand, Ore,
+Plank, Brick, Glass, Gold, Rock, Water), sides on the left, top on the right.
+White = lightest .. black = darkest (16 steps). `build.py` turns it into
+`zoomcraft_tex.h` (generated, don't edit); see `textures.py`.
