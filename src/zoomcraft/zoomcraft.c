@@ -17,20 +17,22 @@
  * block chosen with the Item knob against the one looked at. Crafting is
  * automatic: placing an item you have none of makes it from its parts if you
  * have them (Wood -> 4 Plank, 2 Stone -> Brick, 2 Sand + Plank -> Glass,
- * 4 Ore -> Gold), else the top line says what is missing. Turning starts slow
- * (aiming) and speeds up while held.
+ * 4 Ore -> Gold), else a low buzz. Turning starts slow (aiming) and speeds up
+ * while held.
  *
- * View: 128 x 48 pixels, one ray per pixel, 1/4 of them a frame: while the
+ * View: 128 x 56 pixels (screen rows 0..55, no top line), one ray per pixel, 1/4 of them a frame: while the
  * view moves each ray fills its 2 x 2 cell (sharp enough, quick); standing
  * still, the other 3 pixels of each cell follow in the next frames (full
  * sharpness). Each ray is a 3D grid walk (DDA); the result is a grey level
- * 0..16 (block texture, face light, block edges, distance fog) that a
+ * 0..16 (8 x 8 block texture, face light, black shape edges, corner shading,
+ * shadows on top faces from a per-column map, soft fog into the grey behind,
+ * a tone curve; a ray that hits nothing shows far ground, hills or the sky) that a
  * 4 x 4 ordered dither turns into pixels. The dither runs on its own, ~50
  * times a second, on the latest grey levels, its thresholds shifted a step
  * every frame (4-frame cycle: temporal dithering, steadier greys); the rays
- * go on in between (a new picture every ~20 frames a second). The sky is plain white (no
- * dither), the looked-at block gets an outline and
- * cracks while it is dug. The block in your hand shows bottom left.
+ * go on in between (a new picture every ~20 frames a second). The looked-at
+ * block shows cracks while it is dug; the item in hand is named on the bottom
+ * line, a light cross with a dark ring marks the middle.
  *
  * Knobs: 1 Item (the block to place), 2 Seed (Rnd, 1..99), 3 Level (sound
  * volume, Off, 1..10). While the effect is on, the guitar is muted (only the
@@ -57,7 +59,7 @@ extern unsigned int _Fx_SFX_ZoomCrft_Pic[];
 
 #pragma CODE_SECTION(Fx_SFX_ZoomCrft, ".audio")
 
-#define BK_MAGIC    0x424B4136u         /* "BKA6"; new value on any state layout change */
+#define BK_MAGIC    0x424B4137u         /* "BKA7"; new value on any state layout change */
 #define BK_FXID     529u
 #define BK_ID       ((7u << 24) | BK_FXID)  /* own slot record word +4 */
 #define BK_TOP_FREE 512u                /* arena end kept free (midibus port, fxinfo block) */
@@ -78,22 +80,34 @@ extern unsigned int _Fx_SFX_ZoomCrft_Pic[];
 #define BK_CAVES    12u                 /* .. 12 caves, */
 #define BK_G_TREE   (BK_G_CAVE + BK_CAVES)
 #define BK_TREES    24u                 /* .. 24 tree tries, */
-#define BK_GEN_END  (BK_G_TREE + BK_TREES + 1u)     /* .. the spawn */
+#define BK_G_SHAD   (BK_G_TREE + BK_TREES)
+#define BK_SHAD_N   1024u               /* .. the shadow map, 4 columns a step, */
+#define BK_OCC_N    96u                 /* .. the chunk counts, 16 chunks a step, */
+#define BK_GEN_END  (BK_G_SHAD + BK_SHAD_N + BK_OCC_N + 1u)    /* .. the spawn */
 
-/* View: 128 x 48 pixels (byte rows 1..6 = y 8..55), 64 x 24 rays a frame. */
+/* View: 128 x 56 pixels (byte rows 0..6 = y 0..55), 64 x 28 rays a frame. */
 #define BK_VW       128
-#define BK_NR       1536u
+#define BK_VH       56
+#define BK_NR       1792u
+#define BK_NRAYS(st) ((st)->full == 3u ? 4u * BK_NR : (st)->full == 2u ? 2u * BK_NR : BK_NR)   /* rays a picture */
 #define BK_RAYS     8u                  /* rays per audio call */
 #define BK_PACK     8u                  /* screen columns dithered per call */
 #define BK_GAP      110u                /* calls between posted frames: ~50 a second (the library's GP_GAP is 184) */
+#ifndef BK_MOVEMODE
+#define BK_MOVEMODE 3                   /* how a moving view is drawn (see bk_frame); 3 = 2 x 1 fill */
+#endif
 #define BK_STEPS    48                  /* grid steps a ray may take */
 #define BK_MAXD     20.0f               /* blocks a ray sees */
-#define BK_FOG0     12.0f               /* fog starts here .. */
-#define BK_FOGK     0.4f                /* .. and is full 1 / BK_FOGK later */
-#define BK_FOGG     0                   /* the fog's grey: white, like the sky (land past the view: the same) */
+#define BK_FOG0     11.0f               /* fog starts here (smoothstep) .. */
+#define BK_FOGK     0.117647f           /* .. and is full 8.5 blocks later, into the grey behind the block */
 #define BK_REACH    4.5f                /* blocks you can dig / place */
 #define BK_HU       0.0125f             /* a pixel: 64 x 0.0125 = 0.8 half wide .. */
-#define BK_HV       0.015625f           /* .. 24 x 0.015625 = 0.375 half high (tall pixels) */
+#define BK_HV       0.015625f           /* .. 28 x 0.015625 = 0.4375 half high (tall pixels) */
+#define BK_SUNX     (-0.2330425f)       /* the sun: a step of 0.5 block toward it, */
+#define BK_SUNY     0.4237136f
+#define BK_SUNZ     (-0.1271141f)
+#define BK_SUNN     12                  /* .. up to 12 steps */
+#define BK_SH_DARK  3                   /* grey added in a top face's shadow */
 
 #define BK_SPEED    3.5f                /* blocks / s */
 #define BK_TURN0    0.7f                /* rad / s when a turn starts .. */
@@ -111,8 +125,6 @@ enum { B_AIR, B_GRASS, B_DIRT, B_STONE, B_WOOD, B_LEAF, B_SAND, B_ORE, B_PLANK,
 /* sounds: chains in bk_seg */
 enum { BK_S_STEP = 1, BK_S_HIT = 2, BK_S_BREAK = 3, BK_S_PLACE = 4, BK_S_CRAFT = 5,
        BK_S_LAND = 7, BK_S_FAIL = 8 };
-/* top-line messages */
-enum { BK_M_NONE, BK_M_CRAFT, BK_M_NEED, BK_M_NO };
 
 typedef struct {
     uint32_t magic0;
@@ -124,7 +136,7 @@ typedef struct {
     uint32_t calls;                     /* calls since the last tick (shown, on) */
     uint32_t rs, ri;                    /* render stage (0 tick, 1 rays), ray */
     uint32_t dc, fph, rdy, psince;      /* next column to dither, frames sent (the dither's phase), a ray frame is done, `since` last call */
-    uint32_t ph, full;                  /* pixel of each 2 x 2 cell this frame, 1 = fill the cell */
+    uint32_t ph, full;                  /* pixel of each 2 x 2 cell this frame, 1 = fill the cell, 2 = fill 2 x 1, 3 = no fill, every pixel a ray */
     uint32_t item, cmode;               /* block to place, arrows: 0 move, 1 camera */
     float px, py, pz, vy;               /* feet; y up */
     float yc, ys;                       /* yaw: cos, sin */
@@ -137,41 +149,115 @@ typedef struct {
     int32_t tgt, tprev;                 /* looked-at cell, the empty cell before it (-1 none) */
     uint32_t tblk;
     float prog, hitt;                   /* dig progress 0..1, time to the next hit sound */
-    uint32_t msg, marg, msg_c;          /* top-line message, its item, calls left */
     uint32_t sseg, scalls, sprio;
     float sph, sinc, smul, samp, sdec, sgain;
     uint16_t inv[B_N];
-    uint8_t shade[BK_VW * 48];          /* grey per pixel, 0 light .. 16 dark */
+    uint32_t shj[4], shn, shc;          /* columns to redo after a dug / placed block: cells, count, step of the first */
+    uint8_t shade[BK_VW * BK_VH];       /* grey per pixel, 0 light .. 16 dark */
     GpKeys keys;
     GpScreen scr;
-    uint8_t vox[BK_NV];                 /* last: not cleared (the generation writes all of it) */
+    uint8_t vox[BK_NV];                 /* these three: not cleared (the generation writes all of them) */
+    uint16_t sm[4096];                  /* per column: shadow of the top face's 4 x 4 texels (bit tz * 4 + tx) */
+    uint8_t sht[4096];                  /* per column: y of the highest solid block (only that top face is shaded) */
+    uint8_t occ[1536];                  /* per 4 x 4 x 4 chunk (y >> 2, z >> 2, x >> 2): blocks in it; 0 = a ray crosses it in one step */
     uint32_t magic1;
 } BkState;
 
-/* A ray's hit. */
-typedef struct { int32_t c, p; uint32_t face; float t, u, v; } BkHit;
+/* A ray's hit: cell index (-1 under the world), the empty cell before it, the
+ * cell's x, y, z, the ray's x / z step signs. */
+typedef struct { int32_t c, p, ix, iy, iz, sx, sz; uint32_t face; float t, u, v; } BkHit;
 
 /* Knob-text calls (G1on: a knob page is on screen). The only global. */
 static volatile uint32_t bk_tcalls = 0;
 
-/* Looks, per block: side and top: darkness, texture (4 x 4, bit 4 row +
- * column, row 0 at the top), darkness added on texture bits (signed). */
-typedef struct { uint8_t sd; int8_t sk; uint16_t st; uint8_t td; int8_t tk; uint16_t tt; } BkLook;
-static const BkLook bk_look[B_N] = {
-    {  0,  0, 0x0000u,  0,  0, 0x0000u },  /* air */
-    {  6, -5, 0x000Fu,  2,  2, 0x0410u },  /* grass: dirt sides, light grass top band */
-    {  6,  2, 0x2104u,  6,  2, 0x2104u },  /* dirt */
-    {  5,  2, 0x0420u,  5,  2, 0x0420u },  /* stone */
-    {  7,  3, 0x4444u,  4,  3, 0x0660u },  /* wood: a bark stripe, a ring on top */
-    {  8,  3, 0x0A50u,  8,  3, 0x0A50u },  /* leaves */
-    {  2,  2, 0x0100u,  2,  2, 0x0100u },  /* sand */
-    {  5,  8, 0x0660u,  5,  8, 0x0660u },  /* ore: a dark spot in stone */
-    {  3,  3, 0x0F00u,  3,  3, 0x0F00u },  /* plank */
-    {  6, -4, 0x0F00u,  6, -4, 0x0F00u },  /* brick: light mortar */
-    {  1,  6, 0x0000u,  1,  6, 0x0000u },  /* glass: only the edges */
-    {  4, -3, 0x0240u,  4, -3, 0x0240u },  /* gold: light glints */
-    { 11,  2, 0x0660u, 11,  2, 0x0660u },  /* bedrock */
-    {  5,  3, 0x0F00u,  4,  3, 0x00C3u },  /* water: ripples */
+/* Block looks, 8 x 8 textures: a pattern is 8 rows of 8 nibbles (column c =
+ * bits 4c..4c+3, row 0 at the top), each nibble the darkness added to the
+ * side's / top's base grey. Per block: side base, top base, side pattern, top
+ * pattern, side mean, top mean (the grey a texture fades to when a texel is
+ * under a pixel). */
+typedef struct { uint8_t sb, tb, sp, tp, ms, mt; } BkTex;
+static const uint32_t bk_tex[15][8] = {
+    { 0x00000000u, 0x00100010u, 0x33333333u, 0x00000200u, 0x01000000u, 0x00000020u, 0x00200000u, 0x00000001u },
+    { 0x00100000u, 0x00000010u, 0x10000000u, 0x00001000u, 0x00000001u, 0x00100000u, 0x00000100u, 0x01000000u },
+    { 0x00000200u, 0x01000000u, 0x00000020u, 0x00200000u, 0x00000001u, 0x20001000u, 0x00000000u, 0x00100002u },
+    { 0x00000000u, 0x03000010u, 0x00000000u, 0x00000300u, 0x10000000u, 0x00000001u, 0x00300000u, 0x00000100u },
+    { 0x00300030u, 0x00300030u, 0x03000300u, 0x00300030u, 0x00300030u, 0x03000300u, 0x00300030u, 0x00300030u },
+    { 0x00000000u, 0x03333330u, 0x03000030u, 0x03033030u, 0x03033030u, 0x03000030u, 0x03333330u, 0x00000000u },
+    { 0x30000300u, 0x00300003u, 0x00003000u, 0x03000030u, 0x00030000u, 0x00003003u, 0x00300000u, 0x30000030u },
+    { 0x00000000u, 0x00001000u, 0x10000000u, 0x00000000u, 0x00000010u, 0x00100000u, 0x00000000u, 0x00000100u },
+    { 0x00000000u, 0x03000010u, 0x00006600u, 0x00006600u, 0x10000000u, 0x06600001u, 0x06600000u, 0x00000100u },
+    { 0x55555555u, 0x00500000u, 0x00500010u, 0x00500000u, 0x55555555u, 0x00000050u, 0x01000050u, 0x00000050u },
+    { 0x77777777u, 0x70007000u, 0x70007000u, 0x70007000u, 0x77777777u, 0x00700070u, 0x00700070u, 0x00700070u },
+    { 0x88888888u, 0x80000008u, 0x80000008u, 0x80000008u, 0x80000008u, 0x80000008u, 0x80000008u, 0x88888888u },
+    { 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u },
+    { 0x00000200u, 0x00002020u, 0x00200000u, 0x02020000u, 0x00000002u, 0x00000000u, 0x00002000u, 0x00020200u },
+    { 0x00000000u, 0x00003333u, 0x00000000u, 0x33330000u, 0x00000000u, 0x00003333u, 0x00000000u, 0x33330000u },
+};
+static const BkTex bk_tx[B_N] = {
+    { 0, 0, 0, 0, 0, 0 },  /* air */
+    { 6, 4, 0, 1, 7, 4 },  /* grass */
+    { 6, 6, 2, 2, 6, 6 },  /* dirt */
+    { 5, 5, 3, 3, 5, 5 },  /* stone */
+    { 7, 4, 4, 5, 8, 5 },  /* wood */
+    { 7, 7, 6, 6, 8, 8 },  /* leaf */
+    { 2, 2, 7, 7, 2, 2 },  /* sand */
+    { 5, 5, 8, 8, 6, 6 },  /* ore */
+    { 3, 3, 9, 9, 5, 5 },  /* plank */
+    { 3, 3, 10, 10, 6, 6 },  /* brick */
+    { 1, 1, 11, 11, 5, 5 },  /* glass */
+    { 6, 5, 12, 12, 6, 5 },  /* gold */
+    { 11, 11, 13, 13, 11, 11 },  /* rock */
+    { 5, 4, 14, 14, 6, 5 },  /* water */
+};
+
+/* Hills on the horizon: the ridge's height (direction y x 1000) per turn
+ * angle (256 columns), a near and a far range. */
+static const uint8_t bk_pan_front[256] = {
+    32, 28, 25, 22, 20, 20, 20, 21, 22, 23, 23, 22, 20, 16, 12, 8,
+    8, 8, 8, 8, 8, 8, 8, 8, 14, 20, 25, 30, 33, 35, 37, 39,
+    41, 43, 47, 52, 57, 64, 70, 76, 80, 83, 85, 84, 81, 78, 73, 69,
+    64, 61, 59, 59, 59, 60, 61, 62, 62, 61, 58, 56, 52, 49, 46, 44,
+    43, 44, 46, 50, 54, 58, 61, 63, 63, 62, 59, 55, 50, 44, 39, 35,
+    32, 30, 28, 27, 26, 25, 23, 19, 15, 9, 8, 8, 8, 8, 8, 8,
+    8, 8, 8, 8, 8, 13, 17, 20, 22, 23, 24, 25, 27, 29, 33, 37,
+    42, 48, 53, 57, 60, 62, 62, 60, 56, 53, 49, 46, 43, 43, 43, 45,
+    48, 52, 55, 58, 60, 60, 60, 59, 58, 57, 57, 58, 60, 64, 68, 73,
+    78, 82, 85, 86, 85, 82, 77, 72, 66, 60, 55, 50, 47, 45, 43, 41,
+    39, 37, 33, 28, 23, 16, 10, 8, 8, 8, 8, 8, 8, 8, 8, 11,
+    16, 19, 21, 21, 21, 20, 19, 18, 18, 19, 22, 24, 28, 31, 34, 36,
+    37, 36, 34, 30, 26, 22, 19, 17, 17, 18, 21, 25, 30, 36, 41, 45,
+    48, 50, 52, 53, 54, 55, 57, 61, 65, 71, 77, 83, 88, 92, 94, 94,
+    92, 88, 84, 78, 73, 67, 63, 60, 58, 57, 56, 55, 53, 51, 47, 43,
+    38, 32, 27, 23, 20, 18, 18, 20, 24, 27, 31, 34, 37, 37, 37, 35,
+};
+static const uint8_t bk_pan_back[256] = {
+    196, 203, 207, 208, 205, 198, 188, 178, 169, 162, 156, 152, 148, 144, 139, 132,
+    125, 118, 114, 112, 113, 118, 124, 132, 138, 142, 143, 141, 137, 132, 129, 126,
+    126, 128, 130, 131, 131, 130, 127, 123, 121, 120, 123, 128, 135, 143, 149, 153,
+    153, 150, 143, 135, 126, 118, 111, 105, 100, 94, 86, 76, 64, 52, 41, 32,
+    27, 26, 28, 32, 36, 40, 41, 40, 37, 33, 30, 28, 28, 30, 33, 36,
+    38, 38, 37, 35, 33, 34, 38, 45, 56, 69, 83, 96, 106, 114, 118, 121,
+    123, 125, 128, 131, 135, 138, 138, 136, 130, 123, 115, 108, 103, 101, 103, 108,
+    113, 119, 123, 125, 124, 123, 121, 119, 120, 122, 125, 128, 130, 129, 127, 122,
+    117, 112, 111, 112, 118, 127, 137, 149, 159, 167, 174, 178, 182, 185, 190, 196,
+    202, 208, 211, 211, 208, 201, 192, 182, 172, 165, 161, 159, 160, 160, 160, 157,
+    153, 147, 140, 134, 129, 126, 123, 122, 119, 114, 106, 95, 83, 70, 58, 49,
+    43, 42, 43, 46, 50, 53, 55, 56, 57, 59, 63, 69, 77, 85, 93, 98,
+    100, 99, 94, 88, 81, 76, 73, 73, 75, 78, 81, 82, 82, 80, 78, 75,
+    74, 75, 78, 82, 86, 87, 86, 81, 73, 64, 53, 44, 37, 34, 33, 35,
+    38, 40, 42, 43, 45, 47, 52, 59, 70, 83, 96, 109, 119, 126, 130, 130,
+    130, 130, 131, 134, 140, 146, 153, 159, 163, 165, 167, 168, 170, 174, 180, 188,
+};
+
+/* Grey levels 0..16 through a gentle S-curve. */
+static const uint8_t bk_tone[17] = { 0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 15, 15, 16 };
+
+/* A face's directions along its u and v, as x, y, z (u, v), by face 0 x, 1 top, 2 z, 3 bottom. */
+static const int8_t bk_fb[4][6] = {
+    { 0, 0, 1,  0, -1, 0 },
+    { 1, 0, 0,  0, 0, 1 },
+    { 1, 0, 0,  0, -1, 0 },
+    { 1, 0, 0,  0, 0, 1 },
 };
 
 /* Dig speed (1 / seconds; 0 = can't) and what a dug block gives. */
@@ -335,8 +421,85 @@ static int32_t bk_top(const BkState *st, uint32_t x, uint32_t z)
     return -1;
 }
 
+/* Shadow map of column x, z: its highest solid block's y, and which of the top
+ * face's 4 x 4 texels the sun can't reach (12 half-block steps toward it). */
+#pragma FUNC_CANNOT_INLINE(bk_shcol)
+#pragma CODE_SECTION(bk_shcol, ".text")
+static void bk_shcol(BkState *st, uint32_t x, uint32_t z)
+{
+    volatile uint8_t *ht = st->sht;
+    volatile uint16_t *sm = st->sm;
+    int32_t y = BK_WY - 1, tx, tz, i, ix, iz;
+    uint32_t m = 0u, b;
+    float py, qx, qy, qz;
+    _Pragma("UNROLL(1)")
+    while (y >= 0) {
+        b = st->vox[bk_idx(x, (uint32_t)y, z)];
+        if (b != B_AIR && b != B_WATER) break;
+        y--;
+    }
+    ht[(z << 6) | x] = (uint8_t)y;
+    if (y >= 0) {
+        py = (float)y + 1.01f;
+        _Pragma("UNROLL(1)")
+        for (tz = 0; tz < 4; tz++)
+            _Pragma("UNROLL(1)")
+            for (tx = 0; tx < 4; tx++) {
+                qx = (float)x + ((float)tx + 0.5f) * 0.25f;
+                qz = (float)z + ((float)tz + 0.5f) * 0.25f;
+                qy = py;
+                _Pragma("UNROLL(1)")
+                for (i = 0; i < BK_SUNN; i++) {
+                    qx += BK_SUNX; qy += BK_SUNY; qz += BK_SUNZ;
+                    if (qy >= (float)BK_WY) break;              /* out over the top: lit */
+                    if (qx < 0.0f || qz < 0.0f) continue;
+                    ix = (int32_t)qx; iz = (int32_t)qz;
+                    if (ix >= BK_WX || iz >= BK_WX) continue;
+                    b = st->vox[bk_idx((uint32_t)ix, (uint32_t)(int32_t)qy, (uint32_t)iz)];
+                    if (b != B_AIR && b != B_WATER) { m |= 1u << (tz * 4 + tx); break; }
+                }
+            }
+    }
+    sm[(z << 6) | x] = (uint16_t)m;
+}
+
+/* The chunk counts of the block at cell c change by dlt. */
+GP_INLINE(bk_occ)
+static inline void bk_occ(BkState *st, uint32_t c, int32_t dlt)
+{
+    uint32_t i = ((c >> 14) << 8) | (((c >> 8) & 15u) << 4) | ((c & 63u) >> 2);
+    st->occ[i] = (uint8_t)((int32_t)st->occ[i] + dlt);
+}
+
+/* A block at cell c changed: its column and the 4 x 3 columns whose shadows can
+ * reach it get redone, one column a call. */
+#pragma FUNC_CANNOT_INLINE(bk_shdirty)
+#pragma CODE_SECTION(bk_shdirty, ".text")
+static void bk_shdirty(BkState *st, uint32_t c)
+{
+    if (st->shn < 4u) { st->shj[st->shn] = c & 4095u; st->shn++; }
+}
+
+#pragma FUNC_CANNOT_INLINE(bk_shstep)
+#pragma CODE_SECTION(bk_shstep, ".text")
+static void bk_shstep(BkState *st)
+{
+    uint32_t j, n = st->shc, x, z;
+    if (!st->shn) return;
+    j = st->shj[0];
+    x = (j & 63u) + (n & 3u);
+    z = (j >> 6) + (n >> 2);
+    if (x < (uint32_t)BK_WX && z < (uint32_t)BK_WX) bk_shcol(st, x, z);
+    if (++n < 12u) { st->shc = n; return; }
+    st->shc = 0u;
+    st->shj[0] = st->shj[1];
+    st->shj[1] = st->shj[2];
+    st->shj[2] = st->shj[3];
+    st->shn--;
+}
+
 /* One generation step: g 0..127 = half a row of columns, then a cave each,
- * a tree try each, the spawn. */
+ * a tree try each, 4 shadow columns each, the spawn. */
 #pragma FUNC_CANNOT_INLINE(bk_gen)
 #pragma CODE_SECTION(bk_gen, ".text")
 static void bk_gen(BkState *st, uint32_t g)
@@ -391,7 +554,29 @@ static void bk_gen(BkState *st, uint32_t g)
         }
         return;
     }
-    if (g < BK_GEN_END - 1u) {          /* a tree, not near the spawn */
+    if (g >= BK_G_SHAD + BK_SHAD_N && g < BK_GEN_END - 1u) {       /* chunk counts: a row of 16 */
+        n = g - BK_G_SHAD - BK_SHAD_N;                  /* cy * 16 + cz */
+        _Pragma("UNROLL(1)")
+        for (x = 0u; x < 16u; x++) {
+            b = 0u;
+            _Pragma("UNROLL(1)")
+            for (y = 0u; y < 4u; y++)
+                _Pragma("UNROLL(1)")
+                for (z = 0u; z < 4u; z++)
+                    _Pragma("UNROLL(1)")
+                    for (r = 0u; r < 4u; r++)
+                        if (v[bk_idx((x << 2) + r, ((n >> 4) << 2) + y, ((n & 15u) << 2) + z)]) b++;
+            st->occ[(n << 4) | x] = (uint8_t)b;
+        }
+        return;
+    }
+    if (g >= BK_G_SHAD && g < BK_G_SHAD + BK_SHAD_N) {       /* the shadow map: 4 columns */
+        n = (g - BK_G_SHAD) << 2;
+        _Pragma("UNROLL(1)")
+        for (r = 0u; r < 4u; r++) bk_shcol(st, (n + r) & 63u, (n + r) >> 6);
+        return;
+    }
+    if (g < BK_G_SHAD) {                /* a tree, not near the spawn */
         x = 4u + (((bk_hash(g, 77u, s) & 63u) * 56u) >> 6);
         z = 4u + (((bk_hash(g, 91u, s) & 63u) * 56u) >> 6);
         if (x > 28u && x < 36u && z > 28u && z < 36u) return;
@@ -478,27 +663,31 @@ static inline float bk_rcp(float d)
  * (0 = none: sky), its cell, the empty cell before it (-1: none), the face
  * (0 x, 1 top, 2 z, 3 bottom), the distance and the face coordinates u, v
  * (v from the top of a side). Water is passed through unless `wat`.
- * Past maxd (or BK_STEPS) inside the world: B_N (fog) if `wat`, else 0. */
+ * Past maxd (or BK_STEPS) inside the world: B_N (fog) if `wat`, else 0.
+ * A 4 x 4 x 4 chunk with nothing in it is crossed in one step. */
 #pragma FUNC_CANNOT_INLINE(bk_cast)
 #pragma CODE_SECTION(bk_cast, ".text")
+#pragma FUNCTION_OPTIONS(bk_cast, "--opt_for_space=0")
 static uint32_t bk_cast(const BkState *st, float dx, float dy, float dz, float maxd, uint32_t wat, BkHit *h)
 {
     const float *e = st->cam;
     float rx = bk_rcp(dx), ry = bk_rcp(dy), rz = bk_rcp(dz), tx, ty, tz, t = 0.0f, a, b;
-    int32_t ix = (int32_t)e[0], iy = (int32_t)e[1], iz = (int32_t)e[2], sx, sy, sz, n, c = -1, prev = -1;
-    uint32_t face = 0u, blk = 0u;
+    int32_t ix = (int32_t)e[0], iy = (int32_t)e[1], iz = (int32_t)e[2], sx, sy, sz, n, c = -1, jx, jy, jz;
+    uint32_t face = 0u, blk = 0u, jumped = 0u;
     sx = dx < 0.0f ? -1 : 1;
     sy = dy < 0.0f ? -1 : 1;
     sz = dz < 0.0f ? -1 : 1;
     tx = (dx < 0.0f ? e[0] - (float)ix : (float)(ix + 1) - e[0]) * rx;
     ty = (dy < 0.0f ? e[1] - (float)iy : (float)(iy + 1) - e[1]) * ry;
     tz = (dz < 0.0f ? e[2] - (float)iz : (float)(iz + 1) - e[2]) * rz;
-    if (iy < BK_WY) prev = (int32_t)bk_idx((uint32_t)ix, (uint32_t)iy, (uint32_t)iz);
     _Pragma("UNROLL(1)")
     for (n = 0; n < BK_STEPS; n++) {
-        if (tx < ty && tx < tz) { t = tx; tx += rx; ix += sx; face = 0u; }
-        else if (ty < tz) { t = ty; ty += ry; iy += sy; face = 1u; }
-        else { t = tz; tz += rz; iz += sz; face = 2u; }
+        if (!jumped) {
+            if (tx < ty && tx < tz) { t = tx; tx += rx; ix += sx; face = 0u; }
+            else if (ty < tz) { t = ty; ty += ry; iy += sy; face = 1u; }
+            else { t = tz; tz += rz; iz += sz; face = 2u; }
+        }
+        jumped = 0u;
         if (t > maxd) return wat ? (uint32_t)B_N : 0u;
         if ((uint32_t)ix >= (uint32_t)BK_WX || (uint32_t)iz >= (uint32_t)BK_WX) return 0u;
         if (iy >= BK_WY) { if (sy > 0) return 0u; continue; }
@@ -506,12 +695,43 @@ static uint32_t bk_cast(const BkState *st, float dx, float dy, float dz, float m
         c = (int32_t)bk_idx((uint32_t)ix, (uint32_t)iy, (uint32_t)iz);
         blk = st->vox[c];
         if (blk && (blk != B_WATER || wat)) break;
-        prev = c;
+        if (!st->occ[((uint32_t)iy >> 2 << 8) | ((uint32_t)iz >> 2 << 4) | ((uint32_t)ix >> 2)]) {
+            /* an empty chunk: on to where the ray leaves it */
+            jx = sx > 0 ? (ix | 3) + 1 : (ix & ~3);
+            jy = sy > 0 ? (iy | 3) + 1 : (iy & ~3);
+            jz = sz > 0 ? (iz | 3) + 1 : (iz & ~3);
+            tx = ((float)jx - e[0]) * rx * (float)sx;
+            ty = ((float)jy - e[1]) * ry * (float)sy;
+            tz = ((float)jz - e[2]) * rz * (float)sz;
+            if (tx < ty && tx < tz) {
+                t = tx; face = 0u; ix = sx > 0 ? jx : jx - 1;
+                a = e[1] + dy * t; b = e[2] + dz * t;
+                iy = a < 0.0f ? -1 : (int32_t)a; iz = b < 0.0f ? -1 : (int32_t)b;
+            } else if (ty < tz) {
+                t = ty; face = 1u; iy = sy > 0 ? jy : jy - 1;
+                a = e[0] + dx * t; b = e[2] + dz * t;
+                ix = a < 0.0f ? -1 : (int32_t)a; iz = b < 0.0f ? -1 : (int32_t)b;
+            } else {
+                t = tz; face = 2u; iz = sz > 0 ? jz : jz - 1;
+                a = e[0] + dx * t; b = e[1] + dy * t;
+                ix = a < 0.0f ? -1 : (int32_t)a; iy = b < 0.0f ? -1 : (int32_t)b;
+            }
+            tx = (dx < 0.0f ? e[0] - (float)ix : (float)(ix + 1) - e[0]) * rx;
+            ty = (dy < 0.0f ? e[1] - (float)iy : (float)(iy + 1) - e[1]) * ry;
+            tz = (dz < 0.0f ? e[2] - (float)iz : (float)(iz + 1) - e[2]) * rz;
+            jumped = 1u;
+        }
     }
     if (n >= BK_STEPS) return wat ? (uint32_t)B_N : 0u;
     if (face == 1u && sy > 0) face = 3u;
     h->c = c;
-    h->p = prev;
+    /* the cell the ray came from: one step back across the face */
+    jx = ix - (face == 0u ? sx : 0);
+    jy = iy - ((face & 1u) ? sy : 0);
+    jz = iz - (face == 2u ? sz : 0);
+    h->p = ((uint32_t)jx < (uint32_t)BK_WX && (uint32_t)jz < (uint32_t)BK_WX && (uint32_t)jy < (uint32_t)BK_WY) ? (int32_t)bk_idx((uint32_t)jx, (uint32_t)jy, (uint32_t)jz) : -1;
+    h->ix = ix; h->iy = iy; h->iz = iz;
+    h->sx = sx; h->sz = sz;
     h->t = t;
     /* face coordinates from the hit point */
     if (face == 0u) { a = e[2] + dz * t; b = e[1] + dy * t; }
@@ -525,55 +745,196 @@ static uint32_t bk_cast(const BkState *st, float dx, float dy, float dz, float m
     return blk;
 }
 
+/* 1 / sqrt(x) (RSQRSP + two Newton steps). */
+GP_INLINE(bk_rsqrt)
+static inline float bk_rsqrt(float x)
+{
+    float r = _rsqrsp(x);
+    r = r * (1.5f - 0.5f * x * r * r);
+    return r * (1.5f - 0.5f * x * r * r);
+}
+
+/* The grey behind a ray that hits nothing (or fades into it): far ground below
+ * the horizon, two hill ranges standing on it (turn angle from a small
+ * arctan), the sky above, white overhead and a grey band at the horizon. */
+#pragma FUNC_CANNOT_INLINE(bk_bg)
+#pragma CODE_SECTION(bk_bg, ".text")
+#pragma FUNCTION_OPTIONS(bk_bg, "--opt_for_space=0")
+static int32_t bk_bg(float dx, float dy, float dz)
+{
+    float y = dy * bk_rsqrt(dx * dx + dy * dy + dz * dz), ax = dx < 0.0f ? -dx : dx, az = dz < 0.0f ? -dz : dz, r, a, top;
+    uint32_t c;
+    if (y < 0.0f) {                     /* far ground: darker looking further down */
+        a = -y * 2.857143f;
+        if (a > 1.0f) a = 1.0f;
+        return (int32_t)(6.0f + 3.0f * a + 0.5f);
+    }
+    if (az > ax) r = ax * bk_rcp(az); else r = az * bk_rcp(ax);
+    a = r * (0.7854f + 0.273f * (1.0f - r));
+    if (az > ax) a = 1.5708f - a;
+    if (dx < 0.0f) a = 3.14159f - a;
+    if (dz < 0.0f) a = -a;
+    c = (uint32_t)(int32_t)(a * 40.74367f) & 255u;
+    top = (float)bk_pan_front[c] * 0.001f;
+    if (y < top) return y > top - 0.016f ? 11 : 6;
+    top = (float)bk_pan_back[c] * 0.001f;
+    if (y < top) return y > top - 0.016f ? 11 : 4;
+    a = 1.0f - y * 6.0f;
+    if (a < 0.0f) a = 0.0f;
+    return (int32_t)(2.0f * a + 0.5f);
+}
+
+GP_INLINE(bk_filled)
+static inline uint32_t bk_filled(uint32_t b, uint32_t water)
+{
+    return water ? b == B_WATER : (b != B_AIR && b != B_WATER);
+}
+
+/* The face's normal x, y, z. */
+GP_INLINE(bk_normal)
+static inline void bk_normal(const BkHit *h, int32_t *n)
+{
+    n[0] = h->face == 0u ? -h->sx : 0;
+    n[1] = h->face == 1u ? 1 : h->face == 3u ? -1 : 0;
+    n[2] = h->face == 2u ? -h->sz : 0;
+}
+
+/* Is the hit on a shape's edge (not between blocks of one flat surface)? The
+ * neighbour across the edge doesn't continue the surface, or the block in front
+ * of it is solid (an inner corner), or the block type changes. */
+#pragma FUNC_CANNOT_INLINE(bk_edge)
+#pragma CODE_SECTION(bk_edge, ".text")
+#pragma FUNCTION_OPTIONS(bk_edge, "--opt_for_space=0")
+static uint32_t bk_edge(const BkState *st, uint32_t blk, const BkHit *h, float w)
+{
+    const int8_t *f = bk_fb[h->face];
+    int32_t n[3], s, i, o, dx, dy, dz;
+    uint32_t water = blk == B_WATER, nb;
+    _Pragma("UNROLL(1)")
+    for (i = 0; i < 2; i++) {
+        o = i ? 3 : 0;
+        s = (i ? h->v : h->u) < w ? -1 : (i ? h->v : h->u) > 1.0f - w ? 1 : 0;
+        if (!s) continue;
+        bk_normal(h, n);
+        dx = h->ix + s * f[o]; dy = h->iy + s * f[o + 1]; dz = h->iz + s * f[o + 2];
+        nb = bk_at(st, dx, dy, dz);
+        if (!bk_filled(nb, water) || bk_filled(bk_at(st, dx + n[0], dy + n[1], dz + n[2]), 0u) || (nb != blk && !water)) return 1u;
+    }
+    return 0u;
+}
+
+/* Darker near a corner of the face (0..4): the blocks beside the open cell in front. */
+#pragma FUNC_CANNOT_INLINE(bk_ao)
+#pragma CODE_SECTION(bk_ao, ".text")
+#pragma FUNCTION_OPTIONS(bk_ao, "--opt_for_space=0")
+static int32_t bk_ao(const BkState *st, const BkHit *h)
+{
+    const int8_t *f = bk_fb[h->face];
+    int32_t n[3], su = h->u > 0.5f ? 1 : -1, sv = h->v > 0.5f ? 1 : -1, ox, oy, oz;
+    float wu = 1.0f - (su > 0 ? 1.0f - h->u : h->u) * 2.857143f, wv = 1.0f - (sv > 0 ? 1.0f - h->v : h->v) * 2.857143f, g, c = 0.0f;
+    uint32_t a, b;
+    if (wu < 0.0f) wu = 0.0f;
+    if (wv < 0.0f) wv = 0.0f;
+    if (wu == 0.0f && wv == 0.0f) return 0;                 /* the face's middle: no lookups */
+    bk_normal(h, n);
+    ox = h->ix + n[0]; oy = h->iy + n[1]; oz = h->iz + n[2];
+    a = bk_filled(bk_at(st, ox + su * f[0], oy + su * f[1], oz + su * f[2]), 0u);
+    b = bk_filled(bk_at(st, ox + sv * f[3], oy + sv * f[4], oz + sv * f[5]), 0u);
+    if (!a && !b && bk_filled(bk_at(st, ox + su * f[0] + sv * f[3], oy + su * f[1] + sv * f[4], oz + su * f[2] + sv * f[5]), 0u)) c = wu * wv;
+    g = (a ? wu : 0.0f) + (b ? wv : 0.0f) + c;
+    if (g > 1.0f) g = 1.0f;
+    return (int32_t)(4.0f * g + 0.5f);
+}
+
+/* The grey of a hit block 0..16 (before the tone curve): 8 x 8 texture (its
+ * mean grey once a texel is under a pixel), face light, black shape edges,
+ * corner shading, shadow on a top face, cracks while dug, fog into the grey
+ * behind. Water tops: lighter at a grazing look, with ripples. */
+#pragma FUNC_CANNOT_INLINE(bk_hitgrey)
+#pragma CODE_SECTION(bk_hitgrey, ".text")
+#pragma FUNCTION_OPTIONS(bk_hitgrey, "--opt_for_space=0")
+static int32_t bk_hitgrey(const BkState *st, uint32_t blk, const BkHit *h, float dx, float dy, float dz)
+{
+    const BkTex *x = &bk_tx[blk];
+    uint32_t face = h->face, top = face & 1u, bit, rv, q, col;
+    float t = h->t, u = h->u, v = h->v, g;
+    int32_t d;
+    bit = (((uint32_t)(int32_t)(v * 4.0f) & 3u) << 2) | ((uint32_t)(int32_t)(u * 4.0f) & 3u);
+    if (blk == B_WATER && face == 1u) {
+        g = 3.0f - 10.0f * dy * bk_rsqrt(dx * dx + dy * dy + dz * dz);
+        rv = (uint32_t)(int32_t)(v * 6.0f);
+        q = rv + (uint32_t)(int32_t)((u + (float)h->iz * 0.37f) * 3.0f);
+        q -= 3u * ((q * 171u) >> 9);                        /* q mod 3 */
+        if (q == 0u && !((uint32_t)(int32_t)(u * 6.0f + (float)rv * 2.5f) & 1u)) g -= 4.0f;
+        d = (int32_t)(g + 0.5f);
+    } else {
+        if (t > 8.8889f) {                                  /* a texel under a pixel: no pattern (no shimmer) */
+            d = top ? x->mt : x->ms;
+        } else {
+            d = (top ? x->tb : x->sb) +
+                (int32_t)(bk_tex[top ? x->tp : x->sp][(uint32_t)(int32_t)(v * 8.0f) & 7u] >> (4u * ((uint32_t)(int32_t)(u * 8.0f) & 7u)) & 15u);
+        }
+        d += face == 1u ? 0 : face == 0u ? 2 : face == 2u ? 4 : 6;
+    }
+    if (t < 14.0f && bk_edge(st, blk, h, 0.05f + 0.006f * t)) {
+        q = (uint32_t)(int32_t)(t * 0.4f);
+        d = d + 7 > 16 - (int32_t)q ? d + 7 : 16 - (int32_t)q;
+    }
+    if (blk != B_WATER) {
+        d += bk_ao(st, h);
+        if (face == 1u) {
+            col = (uint32_t)h->c & 4095u;
+            if (st->sht[col] == (uint32_t)h->c >> 12 && (st->sm[col] >> bit & 1u)) d += BK_SH_DARK;
+        }
+    }
+    if (h->c == st->tgt && h->c >= 0 && (bk_crack[(int32_t)(st->prog * 4.0f) & 3] >> bit & 1u)) d = d > 8 ? 0 : 16;
+    if (t > BK_FOG0) {                                      /* smoothstep fog into the grey behind the block */
+        g = (t - BK_FOG0) * BK_FOGK;
+        if (g > 1.0f) g = 1.0f;
+        g = g * g * (3.0f - 2.0f * g);
+        d = (int32_t)((float)d + ((float)bk_bg(dx, dy, dz) - (float)d) * g + 0.5f);
+    }
+    return d;
+}
+
 /* Rays ri .. ri + n - 1 into grey levels: ray (i, j) = pixel (2i, 2j) + the
  * frame's offset `ph`; `full` fills its whole 2 x 2 cell. */
 #pragma FUNC_CANNOT_INLINE(bk_rays)
 #pragma CODE_SECTION(bk_rays, ".text")
+#pragma FUNCTION_OPTIONS(bk_rays, "--opt_for_space=0")
 static void bk_rays(BkState *st, uint32_t n)
 {
     const float *k = st->cam;
     BkHit h;
-    uint32_t ri = st->ri, blk, bit, tex, px, py, o;
-    int32_t d, tu, tv;
-    float u, v, dx, dy, dz, g;
-    const BkLook *l;
+    uint32_t ri = st->ri, blk, px, py, o;
+    int32_t d;
+    float u, v, dx, dy, dz;
     volatile uint8_t *sh = st->shade;
     _Pragma("UNROLL(1)")
-    for (; n && ri < BK_NR; n--, ri++) {
-        px = ((ri & 63u) << 1) | (st->ph & 1u);
-        py = ((ri >> 6) << 1) | (st->ph >> 1);
+    for (; n && ri < BK_NRAYS(st); n--, ri++) {
+        if (st->full == 3u) { px = ri & 127u; py = ri >> 7; }           /* full 3: a ray per pixel */
+        else {
+            px = ((ri & 63u) << 1) | (st->ph & 1u);
+            py = st->full == 2u ? ri >> 6 : ((ri >> 6) << 1) | (st->ph >> 1);   /* full 2: a ray per 2 x 1 pixels */
+        }
         u = ((float)(int32_t)px - 63.5f) * BK_HU;
-        v = (23.5f - (float)(int32_t)py) * BK_HV;
+        v = (27.5f - (float)(int32_t)py) * BK_HV;
         dx = k[3] + k[6] * u + k[9] * v;
         dy = k[4] + k[7] * u + k[10] * v;
         dz = k[5] + k[8] * u + k[11] * v;
         h.c = -1;
         blk = bk_cast(st, dx, dy, dz, BK_MAXD, !st->wet, &h);
-        if (!blk) d = 0;                                    /* sky: plain white, never dithered */
-        else if (blk == B_N) d = BK_FOGG;
-        else {
-            l = &bk_look[blk];
-            tu = (int32_t)(h.u * 4.0f) & 3;
-            tv = (int32_t)(h.v * 4.0f) & 3;
-            bit = (uint32_t)(tv * 4 + tu);
-            if (h.face == 1u) { d = l->td; tex = l->tt; if (tex >> bit & 1u) d += l->tk; }
-            else { d = l->sd; tex = l->st; if (tex >> bit & 1u) d += l->sk; d += h.face == 0u ? 2 : h.face == 2u ? 4 : 6; }
-            if (h.t < 10.0f && (h.u < 0.07f || h.u > 0.93f || h.v < 0.07f || h.v > 0.93f)) d += 7;   /* thin block edges (not far off: they would shimmer) */
-            if (h.c == st->tgt && h.c >= 0) {              /* looked at: outline, cracks */
-                if (tu == 0 || tu == 3 || tv == 0 || tv == 3 || (bk_crack[(int32_t)(st->prog * 4.0f) & 3] >> bit & 1u))
-                    d = d > 8 ? 0 : 16;
-            }
-            if (h.t > BK_FOG0) {                            /* fog to white: a short fade, then clear */
-                g = (h.t - BK_FOG0) * BK_FOGK;
-                if (g > 1.0f) g = 1.0f;
-                d = (int32_t)((float)d + ((float)BK_FOGG - (float)d) * g + 0.5f);
-            }
-        }
+        d = (!blk || blk == B_N) ? bk_bg(dx, dy, dz) : bk_hitgrey(st, blk, &h, dx, dy, dz);
+        d = bk_tone[d < 0 ? 0 : d > 16 ? 16 : d];
         if (st->wet) d += 3;                                /* under water: murky */
         d = d < 0 ? 0 : d > 16 ? 16 : d;
         o = py * BK_VW + px;
         sh[o] = (uint8_t)d;
-        if (st->full) {
+        if (st->full == 2u) {
+            sh[o + 1u] = (uint8_t)d;
+        } else if (st->full == 1u) {
+            o = (py & ~1u) * BK_VW + (px & ~1u);        /* the cell's top left (the ray may sit on any of its pixels) */
+            sh[o] = (uint8_t)d;
             sh[o + 1u] = (uint8_t)d;
             sh[o + BK_VW] = (uint8_t)d;
             sh[o + BK_VW + 1u] = (uint8_t)d;
@@ -582,9 +943,10 @@ static void bk_rays(BkState *st, uint32_t n)
     st->ri = ri;
 }
 
-/* Screen columns x0 .. x0 + BK_PACK - 1, byte rows 1..6, from the grey levels. */
+/* Screen columns x0 .. x0 + BK_PACK - 1, byte rows 0..6, from the grey levels. */
 #pragma FUNC_CANNOT_INLINE(bk_dither)
 #pragma CODE_SECTION(bk_dither, ".text")
+#pragma FUNCTION_OPTIONS(bk_dither, "--opt_for_space=0")
 static void bk_dither(BkState *st, uint32_t x0)
 {
     volatile uint8_t *f = st->scr.frame;
@@ -592,12 +954,12 @@ static void bk_dither(BkState *st, uint32_t x0)
     _Pragma("UNROLL(1)")
     for (x = x0; x < x0 + BK_PACK; x++)
         _Pragma("UNROLL(1)")
-        for (b = 1u; b <= 6u; b++) {
+        for (b = 0u; b <= 6u; b++) {
             v = 0u;
             _Pragma("UNROLL(1)")
             for (i = 0u; i < 8u; i++) {
                 y = 8u * b + i;
-                g = st->shade[(y - 8u) * BK_VW + x];
+                g = st->shade[y * BK_VW + x];
                 if (g > ((bk_bayer[((y & 3u) << 2) | (x & 3u)] + off) & 15u)) v |= 1u << i;
             }
             f[b * GP_W + x] = (uint8_t)v;
@@ -619,28 +981,24 @@ static void bk_camera(BkState *st)
     k[9] = -c * sp; k[10] = cp; k[11] = -s * sp;
 }
 
-/* Make item `it` from its parts: 1 done, 0 not (message set). */
+/* Make item `it` from its parts: 1 done, 0 not. */
 #pragma FUNC_CANNOT_INLINE(bk_craft)
 #pragma CODE_SECTION(bk_craft, ".text")
 static uint32_t bk_craft(BkState *st, uint32_t it)
 {
     const BkRecipe *r;
     uint32_t i;
-    st->marg = it;
-    st->msg_c = 11025u;                 /* ~2 s */
     _Pragma("UNROLL(1)")
     for (i = 0u; i < 4u; i++) {
         r = &bk_rec[i];
         if (r->out != it) continue;
-        if (st->inv[r->a] < r->na || (r->b && st->inv[r->b] < r->nb)) { st->msg = BK_M_NEED; st->marg = i; return 0u; }
+        if (st->inv[r->a] < r->na || (r->b && st->inv[r->b] < r->nb)) return 0u;
         st->inv[r->a] -= r->na;
         if (r->b) st->inv[r->b] -= r->nb;
         st->inv[it] += r->n;
-        st->msg = BK_M_CRAFT;
         bk_sound(st, BK_S_CRAFT);
         return 1u;
     }
-    st->msg = BK_M_NO;
     return 0u;
 }
 
@@ -760,7 +1118,9 @@ static void bk_tick(BkState *st)
         if (st->prog >= 1.0f) {
             it = bk_drop[st->tblk];
             if (it && st->inv[it] < 999u) st->inv[it]++;
+            bk_occ(st, (uint32_t)st->tgt, -1);
             st->vox[st->tgt] = B_AIR;
+            bk_shdirty(st, (uint32_t)st->tgt);
             st->tgt = -1;
             st->prog = 0.0f;
             bk_sound(st, BK_S_BREAK);
@@ -782,7 +1142,9 @@ static void bk_tick(BkState *st)
                 st->py < (float)(y + 1u) && st->py + 1.6f > (float)y) {
                 bk_sound(st, BK_S_FAIL);                                   /* inside you */
             } else {
+                if (!st->vox[st->tprev]) bk_occ(st, (uint32_t)st->tprev, 1);
                 st->vox[st->tprev] = (uint8_t)it;
+                bk_shdirty(st, (uint32_t)st->tprev);
                 st->inv[it]--;
                 bk_sound(st, BK_S_PLACE);
             }
@@ -794,63 +1156,28 @@ static void bk_tick(BkState *st)
 
 /* ------------------------------------------------------------ screens */
 
-/* The block in hand, bottom left of the view: a light ring, a dark frame,
- * the top face over the two side faces, textured and dithered. */
-#pragma FUNC_CANNOT_INLINE(bk_icon)
-#pragma CODE_SECTION(bk_icon, ".text")
-static void bk_icon(BkState *st)
+/* The cross is 12 pixels; (x, y) are the coordinates before the view's centre shift. */
+#pragma FUNC_CANNOT_INLINE(bk_cross)
+#pragma CODE_SECTION(bk_cross, ".text")
+static uint32_t bk_cross(int32_t x, int32_t y)
 {
-    GpScreen *s = &st->scr;
-    const BkLook *l = &bk_look[bk_items[st->item]];
-    int32_t x, y, g;
-    uint32_t bit;
-    bk_fill(s, 0, 40, 15, 55, 0);
-    bk_fill(s, 1, 41, 14, 55, 1);
-    _Pragma("UNROLL(1)")
-    for (y = 42; y <= 54; y++)
-        _Pragma("UNROLL(1)")
-        for (x = 2; x <= 13; x++) {
-            bit = ((uint32_t)(y & 3) << 2) | (uint32_t)(x & 3);
-            if (y < 46) g = l->td + ((l->tt >> bit & 1u) ? l->tk : 0);
-            else g = l->sd + ((l->st >> bit & 1u) ? l->sk : 0) + (x < 8 ? 2 : 4);
-            if (y == 46 || x == 8) g += 4;                  /* the cube's edges */
-            gp_px(s, x, y, g > (int32_t)bk_bayer[bit]);
-        }
+    if (y == 31) return x == 61 || x == 62 || x == 65 || x == 66;
+    return (x == 63 || x == 64) && (y == 29 || y == 30 || y == 32 || y == 33);
 }
 
-/* The top and bottom lines over the view: message, item + count, dig bar,
- * a cross in the middle, the block in hand. */
+/* The bottom line, the dig bar and the cross in the middle (the view takes
+ * rows 0..55): item + count centred, a light cross with a dark ring that shows
+ * on any grey. */
 #pragma FUNC_CANNOT_INLINE(bk_draw_hud)
 #pragma CODE_SECTION(bk_draw_hud, ".text")
 static void bk_draw_hud(BkState *st)
 {
     GpScreen *s = &st->scr;
     volatile uint32_t *w = (volatile uint32_t *)s->frame;
-    const BkRecipe *r;
     uint32_t i, it = bk_items[st->item];
-    int32_t x;
+    int32_t x, y;
     _Pragma("UNROLL(1)")
-    for (i = 0u; i < 32u; i++) { w[i] = 0u; w[224u + i] = 0u; }       /* byte rows 0 and 7 light */
-    bk_str(s, 2, 1, st->cmode ? "CAM" : "MOVE", 1);     /* top left: the top right shows the pedal's edited mark */
-    if (st->msg_c) {
-        if (st->msg == BK_M_CRAFT) {
-            x = bk_str(s, 24, 1, "MADE", 1);
-            bk_str(s, x + 4, 1, bk_name[st->marg], 1);
-        } else if (st->msg == BK_M_NEED) {
-            r = &bk_rec[st->marg];
-            x = bk_str(s, 24, 1, "NEED", 1);
-            x = bk_num(s, x + 4, 1, r->na);
-            x = bk_str(s, x + 4, 1, bk_name[r->a], 1);
-            if (r->b) {
-                x = bk_num(s, x + 4, 1, r->nb);
-                bk_str(s, x + 4, 1, bk_name[r->b], 1);
-            }
-        } else {
-            x = bk_str(s, 24, 1, "NO", 1);
-            bk_str(s, x + 4, 1, bk_name[st->marg], 1);
-        }
-    }
-    bk_icon(st);
+    for (i = 0u; i < 32u; i++) w[224u + i] = 0u;        /* byte row 7 light */
     {                                   /* the item line, centred: width = 4 per character, 4 gaps */
         int32_t wd = 0, n;
         const char *nm = bk_name[it];
@@ -867,14 +1194,18 @@ static void bk_draw_hud(BkState *st)
         }
     }
     if (st->prog > 0.0f) {              /* under the cross */
-        bk_fill(s, 48, 38, 80, 43, 0);
-        bk_panel(s, 48, 38, 80, 43);
-        bk_fill(s, 49, 39, 49 + (int32_t)(st->prog * 30.0f), 42, 1);
+        bk_fill(s, 48, 34, 80, 39, 0);
+        bk_panel(s, 48, 34, 80, 39);
+        bk_fill(s, 49, 35, 49 + (int32_t)(st->prog * 30.0f), 38, 1);
     }
-    bk_fill(s, 61, 31, 62, 31, 2);      /* the cross, inverted */
-    bk_fill(s, 65, 31, 66, 31, 2);
-    bk_fill(s, 63, 29, 64, 30, 2);
-    bk_fill(s, 63, 32, 64, 33, 2);
+    _Pragma("UNROLL(1)")
+    for (y = 28; y <= 34; y++)
+        _Pragma("UNROLL(1)")
+        for (x = 60; x <= 67; x++) {
+            if (bk_cross(x, y)) gp_px(s, x, y - 4, 0);
+            else if (bk_cross(x - 1, y - 1) || bk_cross(x, y - 1) || bk_cross(x + 1, y - 1) || bk_cross(x - 1, y) ||
+                     bk_cross(x + 1, y) || bk_cross(x - 1, y + 1) || bk_cross(x, y + 1) || bk_cross(x + 1, y + 1)) gp_px(s, x, y - 4, 1);
+        }
 }
 
 /* Title (READY): dots, a dark band with the name in big light letters, a
@@ -934,16 +1265,30 @@ static void bk_submit(BkState *st)
 #pragma CODE_SECTION(bk_frame, ".text")
 static void bk_frame(BkState *st)
 {
-    uint32_t i, moved = 0u;
+    uint32_t i, moved = 0u, turned = 0u;
     bk_tick(st);
     bk_camera(st);
     _Pragma("UNROLL(1)")
     for (i = 0u; i < 6u; i++) {
-        if (st->cam[i] != st->lcam[i]) moved = 1u;
+        if (st->cam[i] != st->lcam[i]) { moved = 1u; if (i >= 3u) turned = 1u; }
         st->lcam[i] = st->cam[i];
     }
+#if BK_MOVEMODE == 1                    /* turning / tilting: 2 x 2 fill; walking: the next pixel, older ones kept */
+    if (turned) { st->ph = 0u; st->full = 1u; }
+    else { st->ph = (st->ph + 1u) & 3u; st->full = 0u; }
+#elif BK_MOVEMODE == 2                  /* moving: 2 x 2 fill with the offset cycling */
+    if (moved) { st->ph = (st->ph + 1u) & 3u; st->full = 1u; }
+    else { st->ph = (st->ph + 1u) & 3u; st->full = 0u; }
+#elif BK_MOVEMODE == 3                  /* moving: 2 x 1 fill (twice the rays a picture) */
+    if (moved) { st->ph = 0u; st->full = 2u; }
+    else { st->ph = (st->ph + 1u) & 3u; st->full = 0u; }
+#elif BK_MOVEMODE == 4                  /* moving: a ray per pixel (4 times the rays a picture) */
+    if (moved) { st->ph = 0u; st->full = 3u; }
+    else { st->ph = (st->ph + 1u) & 3u; st->full = 0u; }
+#else                                   /* moving: 2 x 2 fill, offset 0 */
     if (moved) { st->ph = 0u; st->full = 1u; }
     else { st->ph = (st->ph + 1u) & 3u; st->full = 0u; }
+#endif
     st->ri = 0u;
     st->rs = 1u;
 }
@@ -1015,9 +1360,12 @@ void Fx_SFX_ZoomCrft(unsigned int *ctx)
         st->gen = 0u;
         st->mode = BK_READY;
         st->rs = 0u;
+        st->shn = 0u;
+        st->shc = 0u;
         st->seed = k ? (bk_hash(k, 99u, 0x2545F491u) | 1u) : (now | 1u);
     }
     if (st->gen < BK_GEN_END) { bk_gen(st, st->gen); st->gen++; }   /* the world, a step a call */
+    else bk_shstep(st);                 /* shadow columns around a dug / placed block */
 
     sound = zm_knob(params[5u + BK_K_SOUND], BK_SOUND_MAX);
     st->item = zm_knob(params[5u + BK_K_ITEM], BK_ITEMS - 1u);
@@ -1040,7 +1388,6 @@ void Fx_SFX_ZoomCrft(unsigned int *ctx)
         if (--st->scalls == 0u) bk_seg_start(st, bk_seg[st->sseg].next);
     }
     st->sgain = (float)(sound * sound) * 0.00175f;
-    if (st->msg_c) st->msg_c--;
 
     if (!shown) return;
     st->calls++;
@@ -1073,7 +1420,7 @@ void Fx_SFX_ZoomCrft(unsigned int *ctx)
         return;
     }
     bk_rays(st, BK_RAYS);               /* rays: also while the last frame is sent */
-    if (st->ri >= BK_NR) { st->ri = 0u; st->rs = 0u; st->rdy = 1u; }
+    if (st->ri >= BK_NRAYS(st)) { st->ri = 0u; st->rs = 0u; st->rdy = 1u; }
 }
 
 /* ------------------------------------------------------------ knob texts */

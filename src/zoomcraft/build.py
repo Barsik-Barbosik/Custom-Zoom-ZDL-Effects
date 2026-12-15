@@ -67,7 +67,7 @@ def make_screen() -> bytes:
     return encode_rle(c)
 
 
-def build(out_zdl: Path, nop: bool = False) -> None:
+def build(out_zdl: Path, nop: bool = False, defines: tuple = ()) -> None:
     from linker import LinkerConfig, link, params_from_manifest  # noqa: E402
 
     def knob(name: str, mx: int, getstr: str, d: int = 0) -> dict:
@@ -81,7 +81,7 @@ def build(out_zdl: Path, nop: bool = False) -> None:
         knob("Level", 10, "GetString_BkSnd", 5),        # game sounds: Off, 1..10 (gain = k^2 x 0.00175)
     ]
     obj = HERE / "zoomcraft.obj"
-    compile_c(HERE / "zoomcraft.c", obj, include=[ZMENU, GAMEPAD], space=SPACE)
+    compile_c(HERE / "zoomcraft.c", obj, include=[ZMENU, GAMEPAD], space=SPACE, defines=list(defines))
     link(LinkerConfig(
         effect_name="ZoomCrft",
         audio_func_name="Fx_SFX_ZoomCrft",
@@ -90,7 +90,7 @@ def build(out_zdl: Path, nop: bool = False) -> None:
         params=params_from_manifest(params),
         obj_path=obj,
         output_path=out_zdl,
-        fxid_version=b"0.03",
+        fxid_version=b"0.04",
         flags_byte=1,
         screen_image=make_screen(),
         # no firmware knobs on the picture: own blank 1x1 knob graphic (11 frames)
@@ -109,12 +109,17 @@ def main() -> None:
     nop = "--nop" in args
     if nop:
         args.remove("--nop")
+    defines = ()
+    if "--move" in args:                                # test builds: how a moving view is drawn (0, 1, 2)
+        i = args.index("--move")
+        defines = (f"BK_MOVEMODE={args[i + 1]}",)
+        del args[i:i + 2]
     if len(args) == 2 and args[0] == "--out":
         out = Path(args[1]).resolve()
     else:
         sys.exit("usage: python -B src/zoomcraft/build.py [--nop] --out P")
     out.parent.mkdir(parents=True, exist_ok=True)
-    build(out, nop)
+    build(out, nop, defines)
 
 
 if __name__ == "__main__":

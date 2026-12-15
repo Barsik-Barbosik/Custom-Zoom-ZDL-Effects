@@ -13,16 +13,20 @@ the G1on's OS); MS pedals not supported.
   the picture is refreshed about 50 times a second, so the greys look steadier
   (temporal dithering); the scene itself updates about 24 times a second.
   While you move the picture is a little coarser and sharpens
-  when you stand still. Block edges, distance fog, a plain white
-  sky. The looked-at block gets an
-  outline. The block in your hand shows bottom left.
+  when you stand still. The view fills screen rows 0..55 (no top line). Blocks
+  have 8 x 8 textures (bricks, planks, cobble, bark, ...) that fade to their
+  average grey in the distance, black edges on shapes, darker corners, shadows
+  on top faces, soft fog, rippled water, far ground and two hill ranges on the
+  horizon, and a sky that is grey at the horizon and white overhead. The
+  looked-at block shows cracks while you dig it. A light cross with a dark ring
+  marks the middle; the block in hand is named on the bottom line.
 - **Controls** (taken from the OS while the effect is on and shown; leave
   with a footswitch patch change or by turning the effect off from another
   screen):
 
   | Button | What |
   |---|---|
-  | ENTER | toggle what the arrows do: MOVE (start) or CAM (shown top left) |
+  | ENTER | toggle what the arrows do: MOVE (start) or CAM (a click sounds) |
   | UP / DOWN | MOVE: walk forward / back (back is slower). CAM: tilt the view smoothly, up to 48 degrees up and 64 down |
   | LEFT / RIGHT | MOVE: strafe left / right. CAM: turn the view (starts slow for aiming, speeds up while held) |
   | HOME | jump |
@@ -35,7 +39,7 @@ the G1on's OS); MS pedals not supported.
 
 - **Craft:** automatic. Placing an item you have none of makes it from its
   parts: Wood -> 4 Plank, 2 Stone -> Brick, 2 Sand + 1 Plank -> Glass,
-  4 Ore -> Gold. If parts are missing, the top line says what is needed.
+  4 Ore -> Gold. If parts are missing, a low buzz sounds.
 - **Sounds:** steps, digging, breaking, placing, crafting. While the effect is
   on, the guitar is muted.
 
