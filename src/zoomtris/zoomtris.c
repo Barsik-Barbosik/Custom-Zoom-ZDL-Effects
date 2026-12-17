@@ -1,5 +1,5 @@
 /* ZoomTris: a falling-block game on the effect's screen, played with the
- * guitar (SFX 528, gamepad library: src/common/gamepad).
+ * guitar (SFX 540, gamepad library: src/common/gamepad).
  *
  * Play: four-cell pieces fall into a well 10 cells wide and 16 high (cells
  * 5 px wide, 4 high, as the screen's pixels are taller than wide; 1 px of
@@ -59,7 +59,7 @@ extern unsigned int _Fx_SFX_ZoomTris_Pic[];
 #pragma CODE_SECTION(Fx_SFX_ZoomTris, ".audio")
 
 #define ZT_MAGIC    0x5A54413Eu         /* "ZTA:"; new value on any state layout change */
-#define ZT_FXID     528u
+#define ZT_FXID     540u
 #define ZT_ID       ((7u << 24) | ZT_FXID)  /* own slot record word +4 */
 #define ZT_TOP_FREE 512u                /* arena end kept free (midibus port, fxinfo block) */
 
@@ -258,7 +258,7 @@ typedef struct { float hz, mul; uint16_t calls; uint8_t next, prio; float dec; }
 /* 4x7 digits: row r in bits 27 - 4r .. 24 - 4r, bit 3 of a row = left. */
 static const uint32_t zt_dig[10] = { 0x6DDDDD6u, 0x6E6666Fu, 0x6FB36CFu, 0x6B363B6u, 0xBBBF333u, 0xF8E33B6u, 0x6DCEDD6u, 0xF133666u, 0x6DD6DD6u, 0x6BB73B6u };
 /* Wide font 4x5: A-Z, 0-9 (26..35), # (36), - (37); row r in bits 19 - 4r .. 16 - 4r, bit 3 of a row = left. */
-static const uint32_t zt_f45[38] = { 0x6DFDDu, 0xEDEDEu, 0x6DCD6u, 0xEDDDEu, 0xFCECFu, 0xFCECCu, 0x7CDD7u, 0xDDFDDu, 0xF666Fu, 0x333B6u, 0xDDEDDu, 0xCCCCFu, 0x9FFDDu, 0x9DFFDu, 0x6DDD6u, 0xEDECCu, 0x6DDF7u, 0xEDEDDu, 0x7CF3Eu, 0xF6666u, 0xDDDD6u, 0xDDD66u, 0xDFFF9u, 0xDD6DDu, 0xDD666u, 0xF36CFu, 0xFBBBFu, 0x6E66Fu, 0xF3FCFu, 0xF373Fu, 0xBBF33u, 0xFCF3Fu, 0xFCFDFu, 0xF3366u, 0xFBFBFu, 0xFBF3Fu, 0x9F9F9u, 0x00F00u };
+static const uint32_t zt_f45[38] = { 0x6DFDDu, 0xEDEDEu, 0x6DCD6u, 0xEDDDEu, 0xFCECFu, 0xFCECCu, 0x7CDD7u, 0xDDFDDu, 0xF666Fu, 0x333B6u, 0xDDEDDu, 0xCCCCFu, 0x9FFDDu, 0x9DFFDu, 0x6DDD6u, 0xEDECCu, 0x6DDF7u, 0xEDEDDu, 0xFCF3Fu, 0xF6666u, 0xDDDD6u, 0xDDD66u, 0xDFFF9u, 0xDD6DDu, 0xDD666u, 0xF36CFu, 0xFBBBFu, 0x6E66Fu, 0xF3FCFu, 0xF373Fu, 0xBBF33u, 0xFCF3Fu, 0xFCFDFu, 0xF3366u, 0xFBFBFu, 0xFBF3Fu, 0x9F9F9u, 0x00F00u };
 #define ZT_STARS    29u                 /* dots of the sky */
 /* Sky: single dark dots (x, y) on the light background, in the bands above and below the boxes. */
 static const uint8_t zt_stars[29][2] = { { 8, 1 }, { 24, 2 }, { 125, 2 }, { 106, 3 }, { 114, 3 }, { 4, 4 }, { 18, 4 }, { 15, 5 }, { 98, 5 }, { 28, 7 }, { 121, 7 }, { 102, 8 }, { 109, 8 }, { 21, 9 }, { 10, 10 }, { 14, 53 }, { 105, 53 }, { 28, 55 }, { 20, 56 }, { 111, 56 }, { 9, 57 }, { 119, 57 }, { 96, 58 }, { 4, 59 }, { 101, 59 }, { 16, 60 }, { 25, 60 }, { 123, 60 }, { 109, 62 } };
@@ -1165,7 +1165,7 @@ void Fx_SFX_ZoomTris(unsigned int *ctx)
             if (st->bcalls == 0u) {
                 if (st->bpos < ZT_BASS_N) {
                     if (!(st->bpos & 3u)) st->kenv = 1.0f;         /* one drum at a time: kick, hat, snare, hat, ... */
-                    else if ((st->bpos & 1u) && (st->bpos >> 2) != 7u) st->henv = 1.0f;   /* the fill (eighths 29..31): three snares, no hats */
+                    else if ((st->bpos & 1u) && (st->bpos >> 2) != 7u) st->henv = 1.0f;   /* the fill (eighths 29..31): three snares, no hats, plus a fourth halfway through 31 (below) */
                     else st->senv = 1.0f;
                     st->binc = zt_bhz[st->bpos >> 3] * ((st->bpos >> 2) == 7u ? zt_bfill[st->bpos & 3u] : (st->bpos & 1u) ? 2.0f : 1.0f);
                     st->bpos++;
@@ -1175,6 +1175,7 @@ void Fx_SFX_ZoomTris(unsigned int *ctx)
                 }
             }
             if (st->bcalls) st->bcalls--;
+            if (st->bpos == 32u && st->bcalls == (ZT_MUS_8TH >> 1)) st->senv = 1.0f;   /* the fill ends on a double: a second snare halfway through eighth 31 */
         } else {
             st->mpos = 0u;
             st->mcalls = 0u;

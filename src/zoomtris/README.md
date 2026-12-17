@@ -6,7 +6,7 @@ A falling-block game on the pedal's screen, played with the guitar. Move
 and turn four-cell pieces as they fall into the well; a full row clears.
 Uses the [gamepad](../common/gamepad/README.md) library.
 
-Status: version 1.11; works on a B1Xon (untested on other pedals). SFX, effect id 528.
+Status: version 1.12; works on a B1Xon (untested on other pedals). SFX, effect id 540.
 
 ## How to play
 

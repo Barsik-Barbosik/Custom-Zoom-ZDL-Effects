@@ -1,5 +1,28 @@
 # Changelog
 
+## release-2026-12-17: ZoomTris 1.12.0
+
+ZoomTris only (the other effects of the earlier releases are unchanged).
+ZDL header: ZoomTris `1.12`, effect id SFX 540 (was 528).
+
+| File | Size | Flash blocks | DSP cost | sha256 |
+|---|---|---|---|---|
+| `ZoomTris.ZDL` | 21,686 B | 6 | 40 | `b2e947226843e7608c7bfc3d132596ead7e13258c48bb2b489182dbc191b7a9a` |
+
+Tested on the B1Xon 1.30; untested on other pedals.
+
+**The effect id changed from 528 to 540.**
+
+### ZoomTris 1.12.0
+
+- The letter S in the big font has full top and bottom rows.
+- The drum fill in the middle of the tune (bar 4) ends on a double snare: a fourth hit halfway through the last eighth.
+- Newer title picture.
+
+### MidiGate 0.10 (source only, not in `dist/`)
+
+The USB MIDI gateway for the G1on family (SFX 529, `src/midigate/`): notes in and out over USB, and a PC knob that makes the pedal ignore Program Change messages from the computer (default: ignore). Tested on the B1Xon 1.30 only. The title picture is a hand-edited `screen.png` (the MIDI DIN plug and "MIDI GATE").
+
 ## release-2026-12-14 (second): ZoomTris 1.11.0
 
 ZoomTris only (the other effects of the earlier releases are unchanged).

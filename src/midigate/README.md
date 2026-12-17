@@ -1,0 +1,43 @@
+# MidiGate
+
+**In development, not released. Tried on a B1Xon (B1Xon 1.30) with MIDI-OX: notes in and out work.**
+
+MidiGate connects the pedal's USB MIDI port with the [MIDI bus](../common/midibus/README.md) between our effects:
+
+- **USB MIDI in -> bus:** notes, controllers and clock sent from a computer go onto the bus, channels unchanged. SndBank then plays them, so the pedal works as a USB MIDI sound module. SndBank plays channels 1-6; MelodyBox and SongBox in the same chain use some of these (see the bus's channel table).
+- **Bus -> USB MIDI out:** everything the other effects send on the bus (MelodyBox, SongBox, ...) goes to the computer, channels unchanged, so a DAW can record each part.
+
+What arrives from USB is not sent back to USB, and MidiGate does not pass the other effects' bus messages on to its own port.
+
+Sound select (program change, bank select, volume) goes to USB only when a value changes: the effects on the bus repeat it all the time, and without this the computer would get it about five times a second.
+
+**Program Change from the computer.** The pedal's own firmware treats a Program Change on any MIDI channel as a patch change, before any effect sees it, so a program button or instrument selector on a keyboard or in a MIDI program would switch the pedal's patch. The PC knob (default Block) makes the pedal ignore Program Change from USB while MidiGate is on. Tried on a B1Xon only.
+
+## Knobs
+
+| Knob | Values | What |
+|---|---|---|
+| In | Off / On | USB MIDI in -> bus |
+| Out | Off / On | bus -> USB MIDI out |
+| PC | Pass / Block | Block: the pedal ignores a Program Change from USB. Pass: it switches the patch as usual |
+
+PC Block stays in force until PC is set to Pass (or the effect is switched off), also after another patch is selected; a restart of the pedal clears it. While it is in force, patch switching over USB does nothing, and the pedal's own buttons still work.
+
+In / Out Off, or the effect switched off, stops new notes only. Note Off messages still pass, so no note hangs. When an effect that sent notes leaves the chain, MidiGate sends All Notes Off (CC 123) to the computer on the channels it played on.
+
+## Effect
+
+Category SFX (gid 7), effect id 529, version 0.10. The title picture is `screen.png` (128x64, edited by hand). File name on the pedal: `MIDIGATE.ZDL`.
+
+## Pedals
+
+Only the G1on family firmware it was built for (B1Xon 1.30 / G1Xon 1.21 layout). It checks the firmware code it relies on and does nothing on any other pedal or firmware. The MS pedals use the same USB driver at other addresses: not supported yet.
+
+MidiGate does not change the sound. Only one program on the computer can open the pedal's MIDI port at a time.
+
+## Build
+
+```
+python -B src/midigate/build.py --out P            # SFX 529
+python -B src/midigate/build.py --probe --out P    # + test counters through Floppy
+```

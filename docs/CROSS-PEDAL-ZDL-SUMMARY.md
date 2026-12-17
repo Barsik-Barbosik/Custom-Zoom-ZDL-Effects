@@ -44,10 +44,14 @@ You need a check only when the effect reads or calls fixed firmware addresses:
 
 | Feature | Needs |
 |---|---|
-| **Forcing a redraw** (a picture that moves with the audio, ~30 fps) | `Event_post` + the screen task's event object |
+| Forcing a redraw (a picture that moves with the audio, ~30 fps) | `Event_post` + the screen task's event object |
 | Knowing whether your effect is on screen (to post redraws only when it is) | Selected-effect byte, slot records; MS: page variables, G1on: count `getstr` calls |
 | Reading slot state (On/Off, which slot holds you) | Slot record address |
 | Using the footswitch as a button (G1on) | On/Off words at 0x1181B160 / 0x1181B370 |
+| Reading the eight control buttons, stopping their stock action | Button word, handler table (arrows) and four code words (MENU, RHYTHM+LOOPER, HOME, ENTER; G1on family only), OS code writable + cache flush; see below |
+| Reading USB MIDI input (G1on family tested) | The OS's receive ring, its write index; OS-specific addresses, see below |
+| Sending USB MIDI from an effect (G1on family tested) | CPPI queues 28 / 22, the DMA scheduler words, the OS's endpoint records; OS-specific addresses, see below |
+| Making the OS ignore a Program Change from USB | The MIDI parser's Program Change branch word + cache flush; see below |
 
 How the check works:
 1. At start-up, read a few code words spread over the code you depend on, and compare them with the known values for each supported firmware (MS-70CDR 2.10, MS-50G 3.10, MS-60B 2.10, G1on family: G1on / G1Xon 1.21, B1on / B1Xon 1.30).
@@ -62,6 +66,19 @@ Keeping the check small (themanro's `zvis.h`, table version, tested on B1Xon 1.3
 * Make `Event_post` the first fingerprint address and call that address, so the function called is always code that was just checked.
 * At start-up copy the matching entry into your state in `ctx[3]`, so the table is addressed once (each use of a `.const` table costs an address pair and two `.rela.dyn` entries). Patch switches lend that memory out, so check the copy's fingerprint again every callback before using any of it, and skip any fingerprint address outside RAM or not word-aligned without reading it.
 * Ask which firmware, not only whether one is known. Anything that is mapped on one firmware only must test for that firmware: themanro's Loop used "firmware known" to mean "MS-70CDR" for its extra RAM regions, and would have used those MS-70CDR addresses on the G1on.
+
+## Taking over buttons and ignoring MIDI input
+
+Both are small writes into OS RAM or SDRAM code, so they need the firmware check above and must restore the stock word when the effect stops.
+
+* **Buttons.** The debounced button word is active low (0 = held). The arrows (and the footswitch entries) are dispatched through a table of handler addresses: writing the loop's "event not for me" address into the entries makes the OS ignore them. MENU, RHYTHM+LOOPER, HOME and ENTER are direct branches in the UI loop (G1on family): rewrite the 16-bit branch words, then flush L1D and L1P. Details and rules: `HARDWARE-NOTES.md`.
+* **USB Program Change.** The parser's "status = 0xC0" branch is rewritten to jump to the parser's skip step. The structure is the same in all four OS images.
+* **Rules:** overwrite only the known stock word or your own; one write per change; restore on Pass, bypass or stop; the OS never tells an effect that it was removed, so a leftover word stays until another effect restores it or the pedal restarts.
+* **Tested:** G1on family on a B1Xon 1.30 (arrows, MENU / RHYTHM+LOOPER / HOME / ENTER, USB Program Change). MS pedals: static reading of all three images; arrows also in an emulator (MS-70CDR). Nothing on an MS pedal.
+
+## USB MIDI in and out from an effect
+
+Details and the steps in `HARDWARE-NOTES.md` ("USB MIDI from an effect"). Reading is read-only (the effect keeps its own read index into the OS's 4096-byte receive ring); sending pushes a descriptor to the same queue the OS uses and kicks the DMA scheduler. The G1on family was tried on a B1Xon 1.30. For the MS pedals the USB driver is the same compiled code shifted to other addresses (byte match with the constants masked); the rows below are from the images only, nothing of it ran on an MS pedal. Fixed on all four: scheduler table `0x01E02800`, control `0x01E02000`, four channels, endpoint 4 uses queue 22, free descriptors come from queue 28, descriptor pool `0xC87D4000`. Use a firmware check for every row, as above; MIDISTOMP's custom firmware may move code.
 
 ## Addresses
 
@@ -82,8 +99,21 @@ Keeping the check small (themanro's `zvis.h`, table version, tested on B1Xon 1.3
 | Selected knob (1-based) | — | — | — | 0xC0078CAC |
 | `Event_pend` / `Semaphore_pend` | 0xC00BE680 / 0xC00C7EE0 | 0xC00BE7E0 / 0xC00C7C60 | 0xC00AE7C0 / 0xC00B8520 | 0xC009F700 / 0xC00AB540 |
 | LCD send | 0xC00B57C8 | 0xC00B5A80 | 0xC00A5B88 | 0xC0093CE4 |
+| Debounced button word (active low) | 0xC009DF90 | 0xC009DF90 | 0xC008DE78 | 0x1181BC40 (bits 0..7: MENU, RHYTHM+LOOPER, HOME, ENTER, DOWN, UP, LEFT, RIGHT) |
+| Button handler table (events 65..75; UP / DOWN / LEFT / RIGHT = 68..75; G1on: entries 5..12 of the table at 0xC00DDD30) | 0xC00EEFE4 | 0xC00EF344 | 0xC00DF38C | 0xC00DDD30 |
+| Handler-table "ignore" target | 0xC00AD210 | 0xC00AD330 | 0xC009D0D4 | 0xC008BE00 |
+| MENU / RHYTHM+LOOPER / HOME / ENTER branch words | not done | not done | not done | 0xC008BC28 / BC2E / BC36 / BC42 |
+| USB Program Change branch (stock -> ignore) | 0xC00AED24 (0x40B8A120 -> 0x40E0A120) | 0xC00AEF38 (0x40C6A120 -> 0x40ECA120) | 0xC009EBC4 (0x40B8A120 -> 0x40E0A120) | 0xC0084744 (0x40B8A120 -> 0x40DCA120) |
+| L1D write-back / L1P invalidate (store 1, poll until 0) | 0x01845040 / 0x01845028 | same | same | same |
+| USB MIDI receive ring (4096 B) | 0xC0096B90 | 0xC0096B90 | 0xC0086CA0 | 0xC0072490 |
+| OS read index / write index of that ring (read only; keep your own index) | 0xC00EF820 / 0xC00EF824 | 0xC00EFDA0 / 0xC00EFDA4 | 0xC00DFDD0 / 0xC00DFDD4 | 0xC00DEA90 / 0xC00DEA94 |
+| MIDI task (parser) | 0xC00AECB0 | 0xC00AEE98 | 0xC009EB50 | 0xC00846D8 |
+| USB DMA scheduler rebuild routine | 0xC00A212C | 0xC00A212C | 0xC009200C | 0xC007DF8C |
+| USB endpoint records (TX channel 0; RX = +0xAA0; stride 680) | 0xC0095604 | 0xC0095604 | 0xC0085714 | 0xC0070F00 |
 
 The MS-50G and MS-60B columns were found in the official updaters by matching the code that uses each MS-70CDR address; they are not tested on those pedals.
 | Fingerprint words | `Event_post` starts `27773577 85778677` (LM_DINO checks 18 more words) | `0xC00B05C0..D0` = `27773577 85778677 B64631F7 02C53A2B 01C50628`; `0xC009B278` = `0200736D`, `0xC009B280` = `10089013`, `0xC008B318` = `02C65A28`, `0xC008B320` = `02104CA0` |
+
+The button, Program Change and USB MIDI rows are tested on the B1Xon 1.30 for the G1on column only; the MS columns come from the images (the arrow table also from an emulator run) and are not tested on a pedal.
 
 The G1on column is hardware-tested (G1Xon 1.21; `Event_post`, event object, redraw bit, selected effect and fingerprint also on B1Xon 1.30) except `Event_pend` / `Semaphore_pend` and LCD send (static analysis). The MS-70CDR column comes from LM_DINO's table and matches the 2.10 updater, but was not tested on hardware here.

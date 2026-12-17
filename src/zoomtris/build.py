@@ -27,7 +27,7 @@ sys.path.insert(0, str(PROJECT / "build"))            # linker, screen_image, zd
 from screen_image import Canvas  # noqa: E402
 from zdl_build import compile_c, encode_rle, link_common  # noqa: E402
 
-FXID = 528
+FXID = 540
 ZMENU = PROJECT / "src" / "common" / "zmenu"
 GAMEPAD = PROJECT / "src" / "common" / "gamepad"
 CPUPROBE = PROJECT / "src" / "common" / "cpuprobe"
@@ -88,7 +88,7 @@ def build(out_zdl: Path, nop: bool = False, defines: list = ()) -> None:
         params=params_from_manifest(params),
         obj_path=obj,
         output_path=out_zdl,
-        fxid_version=b"1.11",
+        fxid_version=b"1.12",
         flags_byte=1,
         screen_image=make_screen(),
         # no firmware knobs on the picture: own blank 1x1 knob graphic (11 frames)

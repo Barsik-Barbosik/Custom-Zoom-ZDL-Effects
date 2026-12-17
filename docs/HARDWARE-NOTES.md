@@ -278,6 +278,60 @@ found yet.
   on the G1on family (B1Xon 1.30). Patches on the original MS pedals keep
   only 10 bits of it, so stay at 1023 or below for an effect meant for both.
 
+## Buttons: reading them and stopping their stock action
+
+Tested on a B1Xon (B1Xon 1.30); the G1on family shares one OS image, so the same addresses should hold on the G1on, G1Xon and B1on.
+
+- **Reading:** a 16 ms scan task keeps the eight control buttons in a debounced word at `0x1181BC40` (raw copy at `0x1181BC3C`). Bit 0 MENU, 1 RHYTHM+LOOPER, 2 HOME, 3 ENTER, 4 DOWN, 5 UP, 6 LEFT, 7 RIGHT. **A held button is a 0 bit**: at rest the word reads 511 (bits 0..8 set), holding LEFT reads 447. The scan runs before the OS posts its event, so an effect can read a button the OS no longer acts on.
+- **Stopping the stock action, arrows:** the UI loop dispatches key events through a table of handler addresses in RAM (entries 5..12 of the table at `0xC00DDD30` = UP, DOWN, LEFT, RIGHT press and release). Writing the loop's own "event not for me" address (`0xC008BE00`) into those entries makes the OS do nothing: no effect change, no cursor move. Plain data writes; the pedal stayed alive.
+- **Stopping the stock action, MENU / RHYTHM+LOOPER / HOME / ENTER:** these are direct branches in the loop, not table entries. The 16-bit branch words at `0xC008BC28`, `0xC008BC2E`, `0xC008BC36` and `0xC008BC42` (stock `0xE87A`, `0xE67A`, `0xE4FA`, `0xDEFA`) are rewritten to `0xE93A`, `0xE73A`, `0xE5BA`, `0xE03A`, which skip the handler call. **OS code in SDRAM is writable from an effect.** After the write, store 1 to L1DWB (`0x01845040`, wait until it reads 0), then 1 to L1PINV (`0x01845028`, wait until it reads 0); that flush was enough here.
+- **Rules that came out of it:**
+  - Read the word first and overwrite only the known stock word or your own value; if it is neither, do nothing.
+  - Change it once per change of what you want, never in a retry loop (a retry loop with long polls starved the audio call).
+  - Give the buttons back whenever the effect is off, not on screen, or being replaced. The arrows also move the selection, so a take-over that outlives the screen locks the player in.
+  - Leave HOME and MENU to the OS unless the effect has its own way out.
+  - The words live in RAM only, and **nothing calls the effect when it is removed**: deleting or uploading over USB, or a patch switch that drops the effect, leaves a taken word taken until another effect restores it or the pedal restarts.
+- **MS pedals (not tested on hardware):** the same scheme was found by static reading in the MS-70CDR 2.10, MS-50G 3.10 and MS-60B 2.10 images (active-low debounced word, events 68..75 for UP / DOWN / LEFT / RIGHT through a table, the loop's ignore path as target; addresses in the cross-pedal summary). In the Senty3kat emulator (MS-70CDR 2.10) a test effect made the four arrow buttons do nothing and still counted their presses. MENU / RHYTHM+LOOPER / HOME / ENTER were only done on the G1on family.
+
+## Ignoring a Program Change from USB
+
+The OS's MIDI task treats a Program Change on **any channel** as a patch change: it calls the same routine as the pedal's own patch switch, with no editor mode and no flash write. It runs before any effect sees the message.
+
+The parser picks that path with one predicated branch ("status byte is 0xC0"). Rewriting that one branch word so it jumps to the parser's own "skip this byte" step makes the OS ignore the message; the byte still passes through the receive ring, so an effect can read it. Same method as the buttons above (read the word, overwrite only the stock or own value, flush L1D and L1P).
+
+| | Branch word at | Stock | Patched |
+|---|---|---|---|
+| G1on family (G1on / G1Xon 1.21, B1on / B1Xon 1.30) | `0xC0084744` | `0x40B8A120` | `0x40DCA120` |
+| MS-70CDR 2.10 | `0xC00AED24` | `0x40B8A120` | `0x40E0A120` |
+| MS-50G 3.10 | `0xC00AEF38` | `0x40C6A120` | `0x40ECA120` |
+| MS-60B 2.10 | `0xC009EBC4` | `0x40B8A120` | `0x40E0A120` |
+
+Tested on a B1Xon 1.30 (MidiGate's PC knob): with the word patched, a Program Change from the computer left the patch alone; with the stock word back, the same message switched the patch. The MS rows are from the firmware images only. While the word is patched, switching patches over USB does nothing (the pedal's own buttons still work), and it stays patched after the effect leaves until it is written back or the pedal restarts.
+
+## USB MIDI from an effect (G1on family)
+
+An effect can read the MIDI bytes that arrive over USB and can send USB MIDI of its own, without any help from the OS. Both were tried on a B1Xon (B1Xon 1.30) with MidiGate (notes from a computer played SndBank, and a MeloBox melody arrived in a MIDI monitor in real time). The MS pedals use the same USB driver code at other addresses; that part is static reading only (address tables in the cross-pedal summary).
+
+**Reading (USB in).**
+- The OS's USB driver decodes every USB-MIDI packet of cable 0 (other cables are dropped; there is no code-index filter) into raw MIDI bytes, and a writer task copies them into a **4096-byte receive ring** in OS RAM. The OS's MIDI task parses that ring.
+- An effect reads the ring **read-only with its own read index**: follow the write index (`0xC00DEA94`) from the ring base `0xC0072490`, `index & 4095`, and start at the present when the effect starts. Never touch the OS's read index.
+- The OS throws away note messages and real-time bytes, but they pass through the ring unchanged, so an effect sees Note On / Off, clock and the rest exactly as the computer sent them. Parse running status, skip SysEx (editors and file-transfer tools use it on the same port), and take only a limited number of bytes per audio call.
+- Program Change is the exception: the OS acts on it (see "Ignoring a Program Change from USB").
+
+**Sending (USB out).** There is no API; the effect does what the OS does when it sends a reply:
+1. Pop a free descriptor from CPPI queue 28 (register `0x01E061CC`). Accept it only if it lies in the OS's descriptor pool (`0xC87D4000`, 4096 x 32 bytes).
+2. Fill it as a host packet for port 4 (bulk IN, endpoint 4) with up to 16 USB-MIDI packets (64 bytes), the packets in memory that is written back from the cache first (block write-back registers `0x01844000` / `0x01844004`, wait for the word count to read 0).
+3. Push it to queue 22 (`0x01E0616C`) and kick the DMA scheduler: write the table word (`0x01E02800`), then the control word (`0x01E02000`), both built from the OS's endpoint records the way the OS's own rebuild does (the table register cannot be read back).
+4. When queue 22 has been empty for a few calls, write the idle words back, unless the OS rebuilt the scheduler meanwhile.
+- One descriptor in flight at a time. **Never wait inside the audio call**: if the OS is sending itself, the scheduler is not at its idle value, or no host has configured the port (no receive entry armed), skip and retry on the next call, or drop the queue.
+- The G1on family and the MS pedals use the same USB-MIDI packet format and queue numbers, so only the addresses differ per firmware (cross-pedal summary). Check the fingerprint words of every OS routine the code relies on, and do nothing on any other firmware.
+
+**What it taught us.**
+- Effects that share a MIDI bus repeat program, bank and volume many times a second. Forwarded as they are, the computer receives that flood. Send sound select to USB only when a value changes.
+- A computer sending Program Change to the pedal switches the patch (see the section above). A keyboard's program button or an editor's instrument list is enough.
+- Note Off must always get through, or a muted direction leaves hanging notes: switching a direction off stops Note On only. When a sender leaves the bus, send All Notes Off (CC 123) for the channels it used.
+- The pedal stops answering SysEx after a few minutes without SysEx traffic, so a long test needs a keepalive; and a program that holds the MIDI port (a monitor) blocks other tools from using it.
+
 ## USB file transfer (G1Xon)
 
 `tools/g1on_sysex.py` (experimental, development use; see
@@ -290,7 +344,7 @@ high 7 bits; param 0 on/off, 2..10 knobs 1..9). Both keep unsaved edits;
 `51` (editor mode off) and `53` (PC mode off) reload the patch and drop them.
 `program N` switches to patch N (0..99) with a plain MIDI Program Change
 (any channel; no editor mode needed, nothing written to flash, unsaved
-edits dropped). Switch to a patch without custom effects before a replug,
+edits dropped; not while an effect has made the OS ignore Program Change, see above). Switch to a patch without custom effects before a replug,
 so the pedal can't boot into an effect that fails to load.
 `tools/g1on_keepalive.py` pings the pedal in the background.
 
