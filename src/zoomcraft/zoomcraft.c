@@ -57,14 +57,33 @@ extern unsigned int _Fx_SFX_ZoomCrft_Pic[];
 
 #pragma CODE_SECTION(Fx_SFX_ZoomCrft, ".audio")
 
-#define BK_MAGIC    0x424B4138u         /* "BKA8"; new value on any state layout change */
+#ifndef BK_P14
+#define BK_P14      0                   /* 1: render with the 14 colours (mixlevels.py GREY14), set by build.py */
+#endif
+#ifndef BK_PAL
+#define BK_PAL      0                   /* 1: palette probe, one bar per picked colour, more dots = darker (build.py --pal14) */
+#endif
+#if BK_PAL
+#define BK_MAGIC    0x424B4143u
+#else
+#define BK_MAGIC    0x424B4138u
+#endif         /* "BKA8"; new value on any state layout change */
+#ifndef BK_FXID
 #define BK_FXID     529u
+#endif
 #define BK_ID       ((7u << 24) | BK_FXID)  /* own slot record word +4 */
 #define BK_TOP_FREE 512u                /* arena end kept free (midibus port, fxinfo block) */
 
+#define BK_ONE      BK_PAL              /* the bar probe has a single knob (Mode): no seed, no item */
+#if BK_PAL
+#define BK_K_ITEM   0u
+#define BK_K_SEED   0u
+#define BK_K_SOUND  0u
+#else
 #define BK_K_ITEM   0u                  /* knobs, 0-based */
 #define BK_K_SEED   1u
 #define BK_K_SOUND  2u
+#endif
 #define BK_ITEMS    11u
 #define BK_SEED_MAX 99u
 #define BK_SOUND_MAX 10u
@@ -150,6 +169,9 @@ typedef struct {
     uint32_t sseg, scalls, sprio;
     float sph, sinc, smul, samp, sdec, sgain;
     uint32_t shj[4], shn, shc;          /* columns to redo after a dug / placed block: cells, count, step of the first */
+#if BK_PAL
+    uint32_t cm;                        /* dither mode (Mode knob) */
+#endif
     uint8_t shade[BK_VW * BK_VH];       /* grey per pixel, 0 light .. 16 dark */
     GpKeys keys;
     GpScreen scr;
@@ -174,6 +196,12 @@ static volatile uint32_t bk_tcalls = 0;
  * a texture fades to when a texel is under a pixel). */
 typedef struct { uint8_t sp, tp, ms, mt; } BkTex;
 #include "zoomcraft_tex.h"
+#if BK_P14
+#include "zoomcraft_p14.h"
+#endif
+#if BK_PAL
+#include "zoomcraft_mix.h"
+#endif
 
 /* Hills on the horizon: the ridge's height (direction y x 1000) per turn
  * angle (256 columns), a near and a far range. */
@@ -242,9 +270,6 @@ static const char bk_iname[BK_ITEMS][6] = { "Grass", "Dirt", "Stone", "Wood", "L
 
 /* Cave walk directions (x, z). */
 static const int8_t bk_dir[8][2] = { { 1, 0 }, { 1, 1 }, { 0, 1 }, { -1, 1 }, { -1, 0 }, { -1, -1 }, { 0, -1 }, { 1, -1 } };
-
-/* 4 x 4 ordered dither: a pixel is dark if its grey > this. */
-static const uint8_t bk_bayer[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
 
 /* Cracks while digging, by progress quarter. */
 static const uint16_t bk_crack[4] = { 0x0000u, 0x0420u, 0x1668u, 0x7BDEu };
@@ -860,12 +885,28 @@ static void bk_rays(BkState *st, uint32_t n)
         dx = k[3] + k[6] * u + k[9] * v;
         dy = k[4] + k[7] * u + k[10] * v;
         dz = k[5] + k[8] * u + k[11] * v;
+#if BK_PAL
+        {                                                   /* flat bars, one per colour */
+            uint32_t bi = (px >= BK_PAL0 && px < BK_PAL0 + BK_PALW * BK_PALN) ? ((px - BK_PAL0) * BK_PALR) >> 12 : BK_PALN;   /* BK_PALW px a colour, the margins white */
+            d = bi < BK_PALN ? (int32_t)(18u + bi) : 17;                                    /* bk_mfr row 0 = white, 1.. = the colours */
+        }
+#else
         h.c = -1;
         blk = bk_cast(st, dx, dy, dz, BK_MAXD, !st->wet, &h);
         d = (!blk || blk == B_N) ? bk_bg(dx, dy, dz) : bk_hitgrey(st, blk, &h, dx, dy, dz);
+#if BK_P14
+        if (st->wet) d += 3;                                /* under water: murky */
+        d = bk_p14t[d < 0 ? 0 : d > 16 ? 16 : d];           /* the grey -> one of the picked colours */
+#else
         d = bk_tone[d < 0 ? 0 : d > 16 ? 16 : d];
         if (st->wet) d += 3;                                /* under water: murky */
+#endif
+#endif
+#if BK_PAL
+        d = d < 0 ? 0 : d > 40 ? 40 : d;
+#else
         d = d < 0 ? 0 : d > 16 ? 16 : d;
+#endif
         o = py * BK_VW + px;
         sh[o] = (uint8_t)d;
         if (st->full == 2u) {
@@ -888,7 +929,10 @@ static void bk_rays(BkState *st, uint32_t n)
 static void bk_dither(BkState *st, uint32_t x0)
 {
     volatile uint8_t *f = st->scr.frame;
-    uint32_t x, b, i, y, v, g, off = (st->fph & 3u) << 2;   /* Bayer thresholds shifted by the frame: a 4-frame cycle */
+    uint32_t x, b, i, y, v, g, fp = st->fph & 3u;                   /* a pattern per frame: a 4-frame cycle */
+#if BK_PAL
+    if (st->cm == 1u) fp = 0u;                                      /* Mode: Off = the cycle, 1 = frame 0 only */
+#endif
     _Pragma("UNROLL(1)")
     for (x = x0; x < x0 + BK_PACK; x++)
         _Pragma("UNROLL(1)")
@@ -898,7 +942,15 @@ static void bk_dither(BkState *st, uint32_t x0)
             for (i = 0u; i < 8u; i++) {
                 y = 8u * b + i;
                 g = st->shade[y * BK_VW + x];
-                if (g > ((bk_bayer[((y & 3u) << 2) | (x & 3u)] + off) & 15u)) v |= 1u << i;
+#if BK_PAL
+                if ((g < 17u ? bk_dfr[g][fp] : bk_mfr[g - 17u][fp]) >> (((y & 3u) << 2) | (x & 3u)) & 1u) v |= 1u << i;
+#else
+#if BK_P14
+                if (bk_pfr[g][fp] >> (((y & 3u) << 2) | (x & 3u)) & 1u) v |= 1u << i;
+#else
+                if (bk_dfr[g][fp] >> (((y & 3u) << 2) | (x & 3u)) & 1u) v |= 1u << i;
+#endif
+#endif
             }
             f[b * GP_W + x] = (uint8_t)v;
         }
@@ -933,7 +985,11 @@ static void bk_tick(BkState *st)
     st->calls = 0u;
     if (dt > 0.1f) dt = 0.1f;
     if (st->mode == BK_READY) {
+#if BK_PAL
+        if (st->gen >= BK_GEN_END) st->mode = BK_PLAY;      /* the bar screen needs no ENTER */
+#else
         if ((press & (GPK_ENTER | GPK_RHYTHM)) && st->gen >= BK_GEN_END) st->mode = BK_PLAY;
+#endif
         return;
     }
     st->cmode = (held & GPK_HOME) ? 1u : 0u;       /* what the arrows do: HOME held = camera */
@@ -1089,6 +1145,20 @@ static void bk_draw_hud(BkState *st)
     int32_t x, y;
     _Pragma("UNROLL(1)")
     for (i = 0u; i < 32u; i++) w[224u + i] = 0u;        /* byte row 7 light */
+#if BK_PAL
+    {                                   /* the bar numbers, centred under each bar */
+        char nb[3];
+        uint32_t k;
+        _Pragma("UNROLL(1)")
+        for (k = 0u; k < BK_PALN; k++) {
+            uint32_t n = k + 1u;
+            nb[0] = (char)(n >= 10u ? '1' : '0' + n);
+            nb[1] = (char)(n >= 10u ? '0' + (n - 10u) : 0);
+            nb[2] = 0;
+            bk_str(s, (int32_t)(BK_PAL0 + BK_PALW * k + (BK_PALW - (n >= 10u ? 7u : 3u)) / 2u), 58, nb, 1);
+        }
+    }
+#else
     {                                   /* the item line, centred: width = 4 per character, 4 gaps */
         int32_t wd = 0, n;
         const char *nm = bk_name[it];
@@ -1098,11 +1168,13 @@ static void bk_draw_hud(BkState *st)
         n = (132 - wd) >> 1;
         bk_str(s, n, 58, nm, 1);
     }
+#endif
     if (st->prog > 0.0f) {              /* under the cross */
         bk_fill(s, 48, 34, 80, 39, 0);
         bk_panel(s, 48, 34, 80, 39);
         bk_fill(s, 49, 35, 49 + (int32_t)(st->prog * 30.0f), 38, 1);
     }
+#if !BK_PAL
     _Pragma("UNROLL(1)")
     for (y = 28; y <= 34; y++)
         _Pragma("UNROLL(1)")
@@ -1111,6 +1183,7 @@ static void bk_draw_hud(BkState *st)
             else if (bk_cross(x - 1, y - 1) || bk_cross(x, y - 1) || bk_cross(x + 1, y - 1) || bk_cross(x - 1, y) ||
                      bk_cross(x + 1, y) || bk_cross(x - 1, y + 1) || bk_cross(x, y + 1) || bk_cross(x + 1, y + 1)) gp_px(s, x, y - 4, 1);
         }
+#endif
 }
 
 /* Title (READY): dots, a dark band with the name in big light letters, a
@@ -1259,7 +1332,11 @@ void Fx_SFX_ZoomCrft(unsigned int *ctx)
     }
     if (params[0] < 0.5f) return;       /* off */
 
+#if BK_ONE
+    k = 0u;                             /* one knob (Mode): no seed, no item */
+#else
     k = zm_knob(params[5u + BK_K_SEED], BK_SEED_MAX);
+#endif
     if (st->sk != k + 1u) {             /* Seed turned (or first look): a new world */
         st->sk = k + 1u;
         st->gen = 0u;
@@ -1273,7 +1350,14 @@ void Fx_SFX_ZoomCrft(unsigned int *ctx)
     else bk_shstep(st);                 /* shadow columns around a dug / placed block */
 
     sound = zm_knob(params[5u + BK_K_SOUND], BK_SOUND_MAX);
+#if BK_PAL
+    st->cm = sound;
+#endif
+#if BK_ONE
+    st->item = 0u;
+#else
     st->item = zm_knob(params[5u + BK_K_ITEM], BK_ITEMS - 1u);
+#endif
     {                                   /* only the game sounds (the guitar muted) */
         float ph = st->sph, inc = st->sinc, v;
         float a = st->scalls ? st->samp * st->sgain : 0.0f;
@@ -1344,7 +1428,11 @@ static inline int bk_cpy(char *s, const char *t)
 int GetString_BkItem(unsigned int v, char *s)
 {
     bk_tcalls++;
+#if BK_PAL
+    return bk_cpy(s, "");
+#else
     return bk_cpy(s, bk_iname[v < BK_ITEMS ? v : 0u]);
+#endif
 }
 
 /* Seed: "Rnd", 1..99. */
@@ -1353,6 +1441,10 @@ int GetString_BkSeed(unsigned int v, char *s)
 {
     uint32_t d = 0u;
     bk_tcalls++;
+#if BK_PAL
+    s[0] = 0;
+    return 0;
+#endif
     if (!v) { s[0] = 'R'; s[1] = 'n'; s[2] = 'd'; s[3] = 0; return 3; }
     if (v > 99u) v = 99u;
     _Pragma("UNROLL(1)")

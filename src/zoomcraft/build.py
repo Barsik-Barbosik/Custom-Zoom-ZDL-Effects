@@ -26,6 +26,7 @@ from screen_image import Canvas  # noqa: E402
 from zdl_build import compile_c, encode_rle, link_common  # noqa: E402
 
 FXID = 529
+NAME = "ZoomCrft"                                      # a probe build can take another name and id (--pal14)
 ZMENU = PROJECT / "src" / "common" / "zmenu"
 GAMEPAD = PROJECT / "src" / "common" / "gamepad"
 KNOB_SLOTS = [(1, 0), (126, 0), (127, 0)]                # blank 1x1 knobs, outside the frame
@@ -36,6 +37,22 @@ FONT = {                                                # mirrors gp_font (3x5, 
     "A": (2, 5, 7, 5, 5), "N": (6, 5, 5, 5, 5), "D": (6, 5, 5, 5, 6),
     "Z": (7, 1, 2, 4, 7), "M": (5, 7, 7, 5, 5), "C": (3, 4, 4, 4, 3), "R": (6, 5, 6, 5, 5), "F": (7, 4, 6, 4, 4), "T": (7, 2, 2, 2, 2),
 }
+
+
+def make_bars_cover() -> bytes:
+    """Probe cover: the palette's bars drawn with frame 0 of each colour (no cycle)."""
+    import mixlevels
+    g = mixlevels.LAST
+    c = Canvas()
+    for i, m in enumerate(g["frame0"]):
+        for y in range(56):
+            for x in range(g["left"] + i * g["w"], g["left"] + (i + 1) * g["w"]):
+                if m >> (((y & 3) << 2) | (x & 3)) & 1:
+                    c.px(x, y)
+    for i in range(len(g["frame0"])):                   # the numbers under the bars, as on the live screen
+        n = str(i + 1)
+        c.draw_text(n, g["left"] + g["w"] * i + (g["w"] - (7 if i >= 9 else 3)) // 2, 58)
+    return encode_rle(c)
 
 
 def make_screen() -> bytes:
@@ -77,17 +94,30 @@ def build(out_zdl: Path, nop: bool = False, defines: tuple = ()) -> None:
                 "audio_min": 0.0, "audio_max": float(mx), "audio_default": float(d),
                 "getstr": getstr}
 
+    probe_bars = "BK_PAL=1" in defines                  # the bar probe needs no game knobs: a single one, Mode
     params = [
         knob("Item", 10, "GetString_BkItem", 0),        # Grass .. Gold
         knob("Seed", 99, "GetString_BkSeed", 0),        # world: Rnd (new each load), 1..99 (always the same)
         knob("Level", 10, "GetString_BkSnd", 5),        # game sounds: Off, 1..10 (gain = k^2 x 0.00175)
     ]
+    if probe_bars:
+        params = [knob("Mode", 10, "GetString_BkSnd", 0)]   # Off = the cycle, 1 = frame 0 only
     textures.write_header()                             # textures.png -> zoomcraft_tex.h
+    src = HERE / "zoomcraft.c"
     obj = HERE / "zoomcraft.obj"
-    compile_c(HERE / "zoomcraft.c", obj, include=[ZMENU, GAMEPAD], space=SPACE, defines=list(defines))
+    if NAME != "ZoomCrft":                              # same code under another effect name: a copy with the names changed
+        src = HERE / "zoomcraft_probe.c"
+        obj = HERE / "zoomcraft_probe.obj"
+        src.write_bytes(
+            (HERE / "zoomcraft.c").read_bytes().decode("latin-1").replace("ZoomCrft", NAME).encode("latin-1"))
+    if FXID != 529:                                     # probe builds under another id: the slot check must match
+        defines += (f"BK_FXID={FXID}u",)
+    compile_c(src, obj, include=[ZMENU, GAMEPAD], space=SPACE, defines=list(defines))
+    if src.name == "zoomcraft_probe.c":
+        src.unlink(missing_ok=True)
     link(LinkerConfig(
-        effect_name="ZoomCrft",
-        audio_func_name="Fx_SFX_ZoomCrft",
+        effect_name=NAME,
+        audio_func_name=f"Fx_SFX_{NAME}",
         gid=7,
         fxid=FXID,
         params=params_from_manifest(params),
@@ -95,9 +125,9 @@ def build(out_zdl: Path, nop: bool = False, defines: tuple = ()) -> None:
         output_path=out_zdl,
         fxid_version=b"0.05",
         flags_byte=1,
-        screen_image=make_screen(),
+        screen_image=make_bars_cover() if probe_bars else make_screen(),
         # no firmware knobs on the picture: own blank 1x1 knob graphic (11 frames)
-        knob_positions=[(i + 2, x, y) for i, (x, y) in enumerate(KNOB_SLOTS)],
+        knob_positions=[(i + 2, x, y) for i, (x, y) in enumerate(KNOB_SLOTS[:len(params)])],
         knob_bitmap=(1, 1, 11, bytes(11)),
         overlap_zero_tail=True,
         audio_nop=nop,
@@ -113,9 +143,19 @@ def main() -> None:
     if nop:
         args.remove("--nop")
     defines = ()
+    import mixlevels
+    if "--pal14" in args:                               # probe: the bar screen with the 14 colours, one knob (Mode), own name and id
+        global NAME, FXID
+        args.remove("--pal14")
+        defines += ("BK_PAL=1",)
+        mixlevels.write_palette_header(mixlevels.PALETTE14)
+        NAME, FXID = "ZoomP14", 1022
+    else:                                               # the game: 14 colours (mixlevels.GREY14 maps the 17 greys)
+        defines += ("BK_P14=1",)
+        mixlevels.write_p14_header()
     if "--move" in args:                                # test builds: how a moving view is drawn (0, 1, 2)
         i = args.index("--move")
-        defines = (f"BK_MOVEMODE={args[i + 1]}",)
+        defines += (f"BK_MOVEMODE={args[i + 1]}",)
         del args[i:i + 2]
     if len(args) == 2 and args[0] == "--out":
         out = Path(args[1]).resolve()
