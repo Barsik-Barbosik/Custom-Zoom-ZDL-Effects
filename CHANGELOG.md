@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### MidiGate 0.11 (source only, not in `dist/`)
+
+- A host that closes and reopens its USB MIDI connection (an Android app switching source / target) no longer silences the pedal until the patch is reloaded: MidiGate sends even when the pedal's USB code shows no endpoints, and takes back a packet that the host does not collect within about 2 seconds (sent again once, then dropped).
+- One Active Sensing byte (FE) about every 30 seconds while nothing else is sent: the pedal kept answering System Exclusive requests for 200 seconds without a keepalive program in one test (should help, tested only briefly).
+- `--probe` build: test counters laid out per knob (see the effect's README). Tested on the B1Xon 1.30 with a phone; untested on other pedals or hosts.
+
 ## release-2026-12-17: ZoomTris 1.12.0
 
 ZoomTris only (the other effects of the earlier releases are unchanged).

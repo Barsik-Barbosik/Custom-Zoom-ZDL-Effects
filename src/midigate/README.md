@@ -1,6 +1,6 @@
 # MidiGate
 
-**In development, not released. Tried on a B1Xon (B1Xon 1.30) with MIDI-OX: notes in and out work.**
+**In development, not released. Tried on a B1Xon (B1Xon 1.30) with MIDI-OX and with an Android phone as the USB host: notes in and out work.**
 
 MidiGate connects the pedal's USB MIDI port with the [MIDI bus](../common/midibus/README.md) between our effects:
 
@@ -12,6 +12,10 @@ What arrives from USB is not sent back to USB, and MidiGate does not pass the ot
 Sound select (program change, bank select, volume) goes to USB only when a value changes: the effects on the bus repeat it all the time, and without this the computer would get it about five times a second.
 
 **Program Change from the computer.** The pedal's own firmware treats a Program Change on any MIDI channel as a patch change, before any effect sees it, so a program button or instrument selector on a keyboard or in a MIDI program would switch the pedal's patch. The PC knob (default Block) makes the pedal ignore Program Change from USB while MidiGate is on. Tried on a B1Xon only.
+
+**Host that closes and reopens its USB connection.** An app on a phone or computer that closes its MIDI ports and opens them again (switching source / target) leaves the pedal's USB code without its endpoint records; they come back only with a patch reload. MidiGate therefore sends even when it sees no host, and takes back a packet that nobody collects within about 2 seconds: it sends the packets once more, and drops them if the second try fails too (a host that is gone for a long time does not get a burst of old notes later). Tried on a B1Xon with an Android phone; untested with other hosts.
+
+**Idle heartbeat.** When MidiGate has sent nothing for about 30 seconds (and the Out knob is on), it sends one Active Sensing byte (FE). Without a program on the computer sending System Exclusive requests every few minutes, the pedal stopped answering them on the B1Xon; with this byte it still answered after 200 seconds in one test. Playing, clock or any other message postpones the next FE. Programs that show every message (MIDI monitors) will list it. Not tested for longer than 200 seconds, and not sent while no host is reading.
 
 ## Knobs
 
@@ -27,7 +31,7 @@ In / Out Off, or the effect switched off, stops new notes only. Note Off message
 
 ## Effect
 
-Category SFX (gid 7), effect id 529, version 0.10. The title picture is `screen.png` (128x64, edited by hand). File name on the pedal: `MIDIGATE.ZDL`.
+Category SFX (gid 7), effect id 529, version 0.11. The title picture is `screen.png` (128x64, edited by hand). File name on the pedal: `MIDIGATE.ZDL`.
 
 ## Pedals
 
@@ -41,3 +45,5 @@ MidiGate does not change the sound. Only one program on the computer can open th
 python -B src/midigate/build.py --out P            # SFX 529
 python -B src/midigate/build.py --probe --out P    # + test counters through Floppy
 ```
+
+The probe build writes its counters into the Floppy record row of the patch it runs in: use a patch whose Floppy holds nothing you want to keep. The knob values: 1 descriptors sent, 2 always 0, 3 reclaims, 4 messages to USB, 5 / 6 OS transmit / receive records in use (binary), 7 sends without records, 8 state of the send conditions at the last stall (one digit per condition), 9 queue state.

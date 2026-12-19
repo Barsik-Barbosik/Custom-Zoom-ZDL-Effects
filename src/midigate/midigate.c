@@ -77,6 +77,8 @@ MG_EXPAND_PRAGMA(CODE_SECTION(MG_AUDIO_FUNC, ".audio"))
 #define MG_TX3        (MG_TXREC0 + 3u * MG_STRIDE)    /* TX ch3 = endpoint 4 = q22 */
 #define MG_SETTLE     8u                    /* calls with q22 empty before the TX entry goes */
 #define MG_TIMEOUT    256u                  /* calls (~46 ms): give up waiting for q22 */
+#define MG_IDLE       165000u               /* calls (~30 s) without traffic: one Active Sensing byte */
+#define MG_STUCK      11000u                /* calls (~2 s) with data waiting and q22 still full: reclaim */
 #define MG_NPK        16u                   /* packets per descriptor (64 B) */
 #define MG_NQ         64u                   /* packet queue (power of 2) */
 
@@ -93,7 +95,13 @@ typedef struct {
     uint32_t npc, pcw;                  /* host Program Changes seen in the ring (probe), PC word applied (+1); MbIn at +128 */
     MbIn in;                            /* 256 B */
     MbOut out;                          /* 28 B */
-    uint32_t pad1[9];                   /* q at +448 */
+    uint32_t stuck;                     /* calls with data waiting while a descriptor sits in q22 */
+    uint32_t infl;                      /* packets of the descriptor in flight (resent when it is reclaimed) */
+    uint32_t forced;                    /* sends made while the OS endpoint records were empty */
+    uint32_t wait, lat;                 /* probe: calls with data waiting and nothing sent; gate bits latched at 1024 */
+    uint32_t fail;                      /* reclaims in a row (host not reading): the second one drops the queue */
+    uint32_t idle;                      /* calls with nothing to send (Active Sensing timer) */
+    uint32_t pad1[2];                   /* q at +448 */
     uint32_t q[MG_NQ];
     uint32_t pk[2][MG_NPK];
     uint8_t  last[64];                  /* last program / bank MSB / volume / bank LSB (+1) per channel */
@@ -185,13 +193,27 @@ static void mg_pcset(uint32_t want)
     for (n = 0u; n < 4096u && MG_REG(MG_L1PINV); n++) { }
 }
 
+#ifdef MG_PROBE
+/* send gate now: bit 0 queue non-empty, 1 hosts (cnt != 0), 2 q28 has a descriptor, 3 q22 pending,
+ * 4 L2 write-back busy, 5 TX3 record set, 6 scheduler control = ours, 7 kick running, 8..10 cnt,
+ * 11.. stuck count */
+static uint32_t mg_gate(const MgState *g)
+{
+    return (g->qt != g->qh) | (g->cnt != 0u) << 1 | !!(MG_REG(MG_PEND0) & MG_PEND_Q28) << 2 |
+           !!(MG_REG(MG_PEND0) & MG_PEND_Q22) << 3 | !!MG_REG(MG_L2WWC) << 4 |
+           !!(MG_REG(MG_TX3) | MG_REG(MG_TX3 + 4u)) << 5 |
+           (MG_REG(MG_SCHED_CTL) == (0x80000000u | (g->cnt - 1u))) << 6 | (g->kick != 0u) << 7 |
+           (g->cnt & 7u) << 8 | g->stuck << 11;
+}
+#endif
+
 void MG_AUDIO_FUNC(unsigned int *ctx)
 {
     unsigned int *magicSrc = (unsigned int *)(uintptr_t)ctx[12];
     unsigned int *magicDst = (unsigned int *)(uintptr_t)(*(unsigned int *)(uintptr_t)ctx[11]);
     const float *params = (const float *)(uintptr_t)ctx[1];
     uint32_t d3 = (uint32_t)ctx[3], slot = (uint32_t)ctx[0];
-    uint32_t end, i, n, b, rs, hi, wr, rd, st, d1, d2, on, gin, gout, gpc, dv;
+    uint32_t fc, end, i, n, b, rs, hi, wr, rd, st, d1, d2, on, gin, gout, gpc, dv;
     volatile uint32_t *w;
     MgState *g;
     MbIn *mi;
@@ -270,6 +292,14 @@ void MG_AUDIO_FUNC(unsigned int *ctx)
         if (mg_put(g, st, d1, d2)) g->nout++;
     }
 
+    /* idle link: one Active Sensing byte (FE) now and then, so the pedal keeps sending on USB
+     * (as with notes); not while a reclaim says the host does not read */
+    if (g->qt != g->qh) g->idle = 0u;
+    else if (gout && !g->kick && !g->fail && ++g->idle >= MG_IDLE) {
+        g->idle = 0u;
+        mg_put(g, 0xFEu, 0u, 0u);
+    }
+
     /* ---- USB IN -> bus ---- */
     mb_out_tick(mo, ctx, MB_F_OUT | MB_F_IN);
     wr = MG_REG(MG_WR);
@@ -315,6 +345,7 @@ void MG_AUDIO_FUNC(unsigned int *ctx)
         else g->empty++;
         if (g->empty >= MG_SETTLE || g->kick > MG_TIMEOUT) {
             if (g->empty < MG_SETTLE) g->tmo++;
+            else g->fail = 0u;                  /* the host collected it */
             if (MG_REG(MG_SCHED_CTL) == g->ctl && !(MG_REG(MG_TX3) | MG_REG(MG_TX3 + 4u))) {
                 mg_sched(g, 0u);
                 MG_REG(MG_SCHED_TAB) = g->tab;
@@ -327,14 +358,44 @@ void MG_AUDIO_FUNC(unsigned int *ctx)
     } else if (g->qt != g->qh) {
         /* ---- USB OUT: send the queue (gates: never wait, retry next call) ---- */
         mg_sched(g, 0u);
-        if (!g->cnt) {                          /* no host configured: drop */
-            g->flush += g->qt - g->qh;
-            g->qh = g->qt;
+#ifdef MG_PROBE
+        if (++g->wait == 1024u) g->lat = mg_gate(g);
+#endif
+        if (MG_REG(MG_PEND0) & MG_PEND_Q22) {
+            /* a descriptor nobody collects (the host was not reading bulk IN when it went in, or
+             * reopened the port since): take it back to the pool and start over */
+            if (++g->stuck >= MG_STUCK) {
+                g->stuck = 0u;
 #pragma UNROLL(1)
-            for (i = 0u; i < 64u; i++) g->last[i] = 0u; /* dropped: send the sound select again later */
-        } else if ((MG_REG(MG_PEND0) & (MG_PEND_Q28 | MG_PEND_Q22)) == MG_PEND_Q28 &&
+                for (i = 0u; i < 4u && (MG_REG(MG_PEND0) & MG_PEND_Q22); i++) {
+                    dv = MG_REG(MG_PUSH22) & ~31u;      /* pop */
+                    if (dv - MG_POOL_BASE < MG_POOL_SIZE) MG_REG(MG_POP28) = dv;    /* push back */
+                }
+                if (g->infl && g->fail < 1u && g->qt - g->qh + g->infl <= MG_NQ)
+                    g->qh -= g->infl;                   /* send them again once */
+                else {                                  /* nobody reads: old notes are worth nothing */
+                    g->qh = g->qt;
+#pragma UNROLL(1)
+                    for (i = 0u; i < 64u; i++) g->last[i] = 0u;
+                }
+                g->fail++;
+                g->infl = 0u;
+                if (!(MG_REG(MG_TX3) | MG_REG(MG_TX3 + 4u))) {
+                    MG_REG(MG_SCHED_TAB) = g->tab;
+                    MG_REG(MG_SCHED_CTL) = g->cnt ? 0x80000000u | (g->cnt - 1u) : 0u;
+                    (void)MG_REG(MG_SCHED_CTL);
+                }
+                g->tmo++;
+            }
+        } else
+            g->stuck = 0u;
+        /* empty endpoint records (a host that closed and reopened its USB connection: the OS
+         * drops them and does not rebuild): send anyway with the TX entry of endpoint 4 only */
+        fc = !g->cnt;
+        if (fc) mg_sched(g, 1u);
+        if ((MG_REG(MG_PEND0) & (MG_PEND_Q28 | MG_PEND_Q22)) == MG_PEND_Q28 &&
                    !MG_REG(MG_L2WWC) && !(MG_REG(MG_TX3) | MG_REG(MG_TX3 + 4u)) &&
-                   g->cnt < 4u && MG_REG(MG_SCHED_CTL) == (0x80000000u | (g->cnt - 1u))) {
+                   g->cnt < 4u && (fc || MG_REG(MG_SCHED_CTL) == (0x80000000u | (g->cnt - 1u)))) {
             volatile uint32_t *pk = g->pk[g->buf];
             n = g->qt - g->qh;
             if (n > MG_NPK) n = MG_NPK;
@@ -366,50 +427,52 @@ void MG_AUDIO_FUNC(unsigned int *ctx)
                     g->kick = 1u;
                     g->empty = 0u;
                     g->qh += n;
+                    g->infl = n;
+#ifdef MG_PROBE
+                    g->wait = 0u;
+#endif
                     g->buf ^= 1u;
                     g->ndesc++;
+                    g->forced += fc;
                 }
             }
         }
     }
 
 #ifdef MG_PROBE
-    /* export into Floppy's record row (knob widths 13,13,13,8,8,8,8,27,8): knob 1 = calls
-     * (wraps at 8192: next item), knobs 2 / 3 = word bits 0..12 / 13..25, knob 4 = item,
-     * knob 5 = bits 26..31, knob 8 = bits 0..26. Items: 0 descriptors sent, 1 messages to USB,
-     * 2 messages from USB, 3 queue drops, 4 flushed (no host), 5 restores left to the OS,
-     * 6 timeouts, 7 alive, 8 bus ports live, 9 own ring read index, 10 the OS's Program Change
-     * branch word (stock 0x40B8A120, patched 0x40DCA120), 11 host Program Changes seen in the
-     * ring */
+    /* export into Floppy's record row, fixed layout (knob widths 13,13,13,8,8,8,8,27,8):
+     * knob 1 descriptors sent, 2 flushed (no host), 3 timeouts + reclaims, 4 messages to USB,
+     * 5 TX records 0..3 non-empty (binary, bit 0 = TX3), 6 RX records 0..3 non-empty (binary, bit 0 =
+     * RX3) + 16 when sending stands still now (data waiting >= 1024 calls), 7 sends made with empty
+     * endpoint records, 9 q22 pending (1) + q28 pending (2) + TX3 (4) + scheduler entries x 8,
+     * knob 8 = the send gate bits latched at the last stall, one
+     * decimal digit per bit, left to right: 1 queue non-empty, 2 host present, 3 q28 holds a
+     * descriptor, 4 q22 pending, 5 L2 write-back busy, 6 TX3 record set, 7 scheduler control
+     * is ours, 8 kick running (0 = nothing latched yet) */
 #pragma UNROLL(1)
     for (i = 0u; i < 5u; i++)
         if (MG_REG(MG_REC + 44u * i + 4u) == 0x07000212u) break;
     if (i < 5u) {
         volatile uint32_t *r = (volatile uint32_t *)(uintptr_t)(MG_REC + 44u * i);
-        uint32_t c = g->calls & 8191u, item = r[5] & 255u, v;
-        if (item >= 12u) item = 0u;
-        if (!c) {
-            item = item + 1u < 12u ? item + 1u : 0u;
-            g->alive++;
-        }
-        if (item == 0u) v = g->ndesc;
-        else if (item == 1u) v = g->nout;
-        else if (item == 2u) v = g->nin;
-        else if (item == 3u) v = g->drops;
-        else if (item == 4u) v = g->flush;
-        else if (item == 5u) v = g->osrb;
-        else if (item == 6u) v = g->tmo;
-        else if (item == 7u) v = g->alive;
-        else if (item == 8u) v = mi->live;
-        else if (item == 9u) v = g->rd;
-        else if (item == 10u) v = MG_REG(MG_PCSITE);
-        else v = g->npc;
-        r[2] = c;
-        r[3] = v & 8191u;
-        r[4] = (v >> 13) & 8191u;
-        r[5] = item;
-        r[6] = v >> 26;
-        r[9] = v & 0x07FFFFFFu;
+        dv = 0u;
+#pragma UNROLL(1)
+        for (b = 0u; b < 8u; b++) dv = dv * 10u + (g->lat >> b & 1u);
+        r[2] = g->ndesc & 8191u;
+        r[3] = g->flush & 8191u;
+        r[4] = g->tmo & 8191u;
+        r[5] = g->nout & 255u;
+        d1 = 0u;
+#pragma UNROLL(1)
+        for (b = 0u; b < 4u; b++) d1 = d1 * 2u + !!(MG_REG(MG_TXREC0 + MG_STRIDE * b) | MG_REG(MG_TXREC0 + 4u + MG_STRIDE * b));
+        r[6] = d1;                      /* knob 5: TX records 0..3 non-empty, binary (bit 0 = TX3) */
+        d1 = 0u;
+#pragma UNROLL(1)
+        for (b = 0u; b < 4u; b++) d1 = d1 * 2u + !!MG_REG(MG_RXREC0 + MG_STRIDE * b);
+        r[7] = d1 + (g->wait >= 1024u) * 16u;   /* knob 6: RX records 0..3 (bit 0 = RX3), +16 = stuck now */
+        r[8] = g->forced & 255u;
+        r[10] = !!(MG_REG(MG_PEND0) & MG_PEND_Q22) | !!(MG_REG(MG_PEND0) & MG_PEND_Q28) * 2u |
+                !!(MG_REG(MG_TX3) | MG_REG(MG_TX3 + 4u)) * 4u | (g->cnt & 7u) * 8u;
+        r[9] = dv;
     }
 #endif
 }
