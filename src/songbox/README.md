@@ -66,13 +66,13 @@ layout as on the G1on. The MS-60B has 4 slots per patch.
 ## Install
 
 `SongBox.ZDL` (32,334 B, from the [Releases](../../../../releases) page or
-`../../dist/`) needs 8 free flash blocks; `SndBank.ZDL` 6 more.
+`../../dist/`) needs 8 free flash blocks; `SndBank.ZDL` 8 more.
 It is in the **SFX** category (gid 7, fxid 521) and declares a DSP cost
 of 52 (Floppy 1, DrumBox 60) of the patch's 210. Install them as described
 in the [main README](../../README.md#install), then put SongBox, SndBank
 right after it and (optionally) DrumBox into one patch.
 
-Use SndBank (28 sounds) or SndBank2 (127 sounds) as the sound source, not both.
+Use SndBank (34 sounds, recommended: they sound better) or SndBank2 (127 sounds) as the sound source, not both.
 
 ## Controls
 

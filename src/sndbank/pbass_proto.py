@@ -33,7 +33,7 @@ def bass_track(i: int) -> list:
 
 
 def keys_track() -> list:
-    mod = load("Wur")
+    mod = load("Ree")
     ik = types.SimpleNamespace(render=engine.Instrument(mod).render, LEVEL=mod.LEVEL * GAIN)
     return proto.render_with(ik, _SILENT, proto.SONG[:BARS])
 

@@ -1,10 +1,14 @@
 # MidiGate
 
-**In development, not released. Tried on a B1Xon (B1Xon 1.30) with MIDI-OX and with an Android phone as the USB host: notes in and out work.**
+<img src="../../docs/images/midigate.png" width="538" height="358" alt="MidiGate screen image">
+
+**For the G1on family only (G1on, G1Xon, B1on, B1Xon); tested on a B1Xon 1.30** with MIDI-OX and with an Android phone as the USB host: notes in and out work. On an MS pedal it does nothing.
+
+**Works on the stock Zoom firmware.** No custom firmware is needed: MIDISTOMP, which adds MIDI features to the MS pedals, has no build for the G1on family.
 
 MidiGate connects the pedal's USB MIDI port with the [MIDI bus](../common/midibus/README.md) between our effects:
 
-- **USB MIDI in -> bus:** notes, controllers and clock sent from a computer go onto the bus, channels unchanged. SndBank then plays them, so the pedal works as a USB MIDI sound module. SndBank plays channels 1-6; MelodyBox and SongBox in the same chain use some of these (see the bus's channel table).
+- **USB MIDI in -> bus:** notes, controllers and clock sent from a computer go onto the bus, channels unchanged. [SndBank](../sndbank/README.md) then plays them (since SndBank 1.12.0 with the key velocity), so the pedal works as a USB MIDI sound module. SndBank plays channels 1-6; MelodyBox and SongBox in the same chain use some of these (see the bus's channel table).
 - **Bus -> USB MIDI out:** everything the other effects send on the bus (MelodyBox, SongBox, ...) goes to the computer, channels unchanged, so a DAW can record each part.
 
 What arrives from USB is not sent back to USB, and MidiGate does not pass the other effects' bus messages on to its own port.
@@ -33,9 +37,15 @@ In / Out Off, or the effect switched off, stops new notes only. Note Off message
 
 Category SFX (gid 7), effect id 529, version 0.11. The title picture is `screen.png` (128x64, edited by hand). File name on the pedal: `MIDIGATE.ZDL`.
 
+The release build (`MidiGate.ZDL`, from the [Releases](../../../../releases) page or `../../dist/`) needs 3 free flash blocks (11,535 B). Install it as described in the [main README](../../README.md#install).
+
+It declares a DSP cost of 8 of the patch's 210. Measured in an emulator: about 3.6 % of an audio call on average with three sending effects in the patch, idle or playing; single calls reach about 13-17 % when notes go out to USB, and about 30 % when some 30 notes arrive at once. Not measured on the pedal.
+
 ## Pedals
 
-Only the G1on family firmware it was built for (B1Xon 1.30 / G1Xon 1.21 layout). It checks the firmware code it relies on and does nothing on any other pedal or firmware. The MS pedals use the same USB driver at other addresses: not supported yet.
+Only the G1on family firmware it was built for (B1Xon 1.30 / G1Xon 1.21 layout; tested on the B1Xon only). It checks the firmware code it relies on and does nothing on any other pedal or firmware. The MS pedals use the same USB driver at other addresses: not supported yet.
+
+MidiGate works closely with the pedal's own firmware: it uses its USB hardware and, with PC on Block, changes one instruction of the firmware in memory. Nothing of this is written to the flash; a restart of the pedal undoes it.
 
 MidiGate does not change the sound. Only one program on the computer can open the pedal's MIDI port at a time.
 

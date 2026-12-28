@@ -91,7 +91,7 @@
     /* default */ 139u, 0u, 139u, 48u, 110u, 84u, 110u, 110u, 0u, 13u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 110u, 0u, 0u, 131u, 0u, 0u, 0u, 0u, 0u, 0u, 1u, \
     /* 0: JzO (keys) */ 144u, 44u, 77u, 97u, 17u, 121u, 121u, 58u, 70u, 4u, 3u,  \
     /* 1: RkO (keys) */ 136u, 39u, 136u, 44u, 77u, 30u, 115u, 151u, 110u, 59u, 11u,  \
-    /* 2: Wur (keys) */ 141u, 35u, 107u, 92u, 99u, 79u, 35u, 24u, 27u, 124u, 43u, 83u, 32u, 72u, 150u, 83u, 110u, 110u, 10u, 1u, 0u,  \
+    /* 2: Ree (keys) */ 141u, 35u, 107u, 92u, 99u, 79u, 35u, 24u, 27u, 124u, 43u, 83u, 32u, 72u, 150u, 83u, 110u, 110u, 10u, 1u, 0u,  \
     /* 3: Mar (keys) */ 143u, 146u, 56u, 100u, 98u, 84u, 122u, 110u,  \
     /* 4: Kal (keys) */ 143u, 147u, 63u, 104u, 102u, 80u, 125u, 114u, 130u, 110u, 2u,  \
     /* 5: Syn (keys) */ 138u, 140u, 41u, 93u, 20u, 126u, 113u, 1u, 0u,  \
@@ -117,10 +117,10 @@
 #define SS_NBASSI 7u    /* bass parts (Bass knob) */
 /* part names, NUL-terminated (the end of songbox.c's text pool):
  * chords parts, then bass parts */
-#define SS_INSTR_NAMES_INIT "JzO\0" "RkO\0" "Wur\0" "Mar\0" "Kal\0" "Syn\0" "Plk\0" "VxO\0" "ThO\0" "Tin\0" "SqL\0" "Chp\0" "SyB\0" "Acd\0" "Fth\0" "WhO\0" "FgB\0" "JzO\0" "RkO\0" "Syn\0" "Tri\0" "WmB\0" "RdB"
+#define SS_INSTR_NAMES_INIT "JzO\0" "RkO\0" "Ree\0" "Mar\0" "Kal\0" "Syn\0" "Plk\0" "VxO\0" "ThO\0" "Tin\0" "SqL\0" "Chp\0" "SyB\0" "Acd\0" "Fth\0" "WhO\0" "FgB\0" "JzO\0" "RkO\0" "Syn\0" "Tri\0" "WmB\0" "RdB"
 /* per part (chords parts, then bass parts): instrument (record |
  * wavetable << 8) and level: ss_part_id / ss_part_lvl[SS_NKEYI + SS_NBASSI]
- * (JzO, RkO, Wur, Mar, Kal, Syn, Plk, VxO, ThO, Tin, SqL, Chp, SyB, Acd, Fth, WhO, FgB, JzO, RkO, Syn, Tri, WmB, RdB)
+ * (JzO, RkO, Ree, Mar, Kal, Syn, Plk, VxO, ThO, Tin, SqL, Chp, SyB, Acd, Fth, WhO, FgB, JzO, RkO, Syn, Tri, WmB, RdB)
  * (level * SS_LVL_DIV, quantized: <= 0.53 % off) */
 #define SS_LVL_DIV 4096.0f
 #define SS_PART_ID_INIT { 0u, 257u, 514u, 771u, 772u, 1029u, 1030u, 1287u, 1544u, 1801u, 2058u, 2315u, 2572u, 2829u, 3086u, 3343u, 3600u, 0u, 257u, 1029u, 3857u, 4114u, 4371u }

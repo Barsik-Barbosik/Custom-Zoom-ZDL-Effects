@@ -28,7 +28,7 @@
 #define SB_SCLV   6u
 #define SB_SOVD   7u                    /* overdriven guitar (sb_amp on its sum) */
 #define SB_SLEN   2048u                 /* floats per delay line (lowest note ~22 Hz) */
-#define SB_VEL    0.8f                  /* velocity (not sent by the senders yet) */
+#define SB_VEL    0.8f                  /* excitation gain at vel 1 */
 
 typedef struct {
     float eta, lp, y1;
@@ -100,12 +100,13 @@ static inline float sb_noise(uint32_t *z)
     return (float)(int)*z * (1.0f / 2147483648.0f);
 }
 
-/* a new note: m = MIDI note, inc = its cycles per sample. The same note on a
+/* a new note: m = MIDI note, inc = its cycles per sample, vel = its gain
+ * (the pluck's: a drive behind the string gets less of a soft note). The same note on a
  * string that still rings: the new pluck is added to the ringing line (no
  * cut, no click). */
 #pragma FUNC_CANNOT_INLINE(sb_str_on)
 #pragma CODE_SECTION(sb_str_on, ".text")
-static void sb_str_on(SbStr *v, uint32_t type, uint32_t m, float inc)
+static void sb_str_on(SbStr *v, uint32_t type, uint32_t m, float inc, float vel)
 {
     float t60, toff, a, mf = (float)(int)m, p, d, q, w2, rest, rho, frac, f, x;
 
@@ -122,7 +123,7 @@ static void sb_str_on(SbStr *v, uint32_t type, uint32_t m, float inc)
         v->soft = row->soft;
         v->d = (uint32_t)(int)(row->pos * p);
         v->tap = (uint32_t)(int)(row->pick * p);
-        v->amp = SB_VEL;
+        v->amp = SB_VEL * vel;
         v->w = (uint32_t)(int)(row->width > 0.0f ? row->width * p : p);
         if (v->w < 3u) v->w = 3u;
         if (row->width > 0.0f) v->d = 0u;       /* struck: no pick position */
@@ -406,19 +407,20 @@ static void sb_body(const float *restrict k, uint32_t nm, float dry, float *rest
 }
 
 /* The overdriven guitar's amp on its sum: low cut, an uneven clip, a 3.5 kHz
- * speaker low-pass, DC out; x g added to out[]. z: 6 state words; s: 8
- * floats of scratch. */
+ * speaker low-pass, DC out; x g added to out[]. low: the low cut (part per
+ * sample), keep = 1 - low; z: 6 state words; s: 8 floats of scratch. The
+ * dirty electric piano (epvoice.h) plays through one too. */
 #pragma FUNC_CANNOT_INLINE(sb_amp)
 #pragma CODE_SECTION(sb_amp, ".text")
 #pragma FUNCTION_OPTIONS(sb_amp, "--opt_for_space=2")
-static void sb_amp(float *restrict z, const float *restrict in, float *restrict out, float g, float *restrict s)
+static void sb_amp(float *restrict z, const float *restrict in, float *restrict out, float g, float keep, float low, float *restrict s)
 {
     uint32_t i;
     float lo = z[0], x1 = z[1], x2 = z[2], y1 = z[3], y2 = z[4], dc = z[5], o;
     #pragma MUST_ITERATE(8, 8)
     #pragma UNROLL(1)
     for (i = 0u; i < 8u; ++i) {
-        lo = 0.97f * lo + 0.03f * in[i];
+        lo = keep * lo + low * in[i];
         s[i] = in[i] - lo + 0.12f;
     }
     sb_clip(s, 0.12f);

@@ -5,7 +5,7 @@ instruments/) rendered over the same song excerpt with three of SongBox's
 rhythm patterns (its patterns.json).
 
     python -B song_proto.py            -> preview/songbox_<kit>.wav
-    python -B song_proto.py --set Wur+FgB   (a sets.py KITS name: chords + "+" + bass)
+    python -B song_proto.py --set VxO+FgB   (a sets.py KITS name: chords + "+" + bass)
 """
 from __future__ import annotations
 

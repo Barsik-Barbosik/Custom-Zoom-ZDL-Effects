@@ -73,6 +73,8 @@ class Voice:
         self.nz, self.nl = 1, 0.0                   # engine.py noise: generator, low-pass state
         self.vel = 1.0                              # engine.py: velocity 0..1 and what a note derives from it
         self.vsl = self.vsb = self.dk = 1.0
+        self.vs = 1.0                               # engine.py: strike height (sndbank.c sb_ep_vel)
+        self.vd = 1.0                               # engine.py: drive (sndbank.c sb_ep_vel)
         self.bq = 0.0
         self.reg = 0
         self.tp = 1e9                               # transient one-shot position (none until a note)

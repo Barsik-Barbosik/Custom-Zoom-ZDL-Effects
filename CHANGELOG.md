@@ -1,12 +1,61 @@
 # Changelog
 
-## Unreleased
+## release-2026-12-28 (second): SndBank 1.12.0, MidiGate 0.11
 
-### MidiGate 0.11 (source only, not in `dist/`)
+SndBank and MidiGate only (the other effects of the earlier releases are unchanged).
+ZDL headers: SndBank `1.12`, effect id SFX 531 as before; MidiGate `0.11`, SFX 529.
+
+| File | Size | Flash blocks | DSP cost | sha256 |
+|---|---|---|---|---|
+| `SndBank.ZDL` | 28,787 B | 8 | 24 | `57af1db3fdd35fd30290df52338cd43180150a33454aab5ad84d0d9c425822c8` |
+| `MidiGate.ZDL` | 11,535 B | 3 | 8 | `01d4c023caa32892b0592763aa863f920b4584e4664b72b92564bc0948e0d3f6` |
+
+Tested on the B1Xon 1.30; untested on the MS pedals. MidiGate is for the G1on
+family only and does nothing on an MS pedal. Use SndBank with SongBox 1.19.0
+and MelodyBox 1.12.0 or newer.
+
+**The sound numbers changed:** Tin is now sound 7, and every sound from Clv on
+moved up by 6. Pick the sounds of saved songs and melodies again (not the
+organs and Ree, the former Wur), then save the patch.
+
+### SndBank 1.12.0
+
+- **34 sounds (were 28):** six new electric pianos.
+  - ReP and TiP (P = pickup): a model of a reed / tine in front of a pickup.
+    Soft notes are nearly pure, hard ones bark, and high notes die away sooner
+    than low ones
+  - Phs: tine piano through a slow phaser
+  - Sut: suitcase piano, deep slow tremolo
+  - DxP: 80s digital piano (FM)
+  - Drt: reed piano through a small overdriven amp
+- The electric pianos of 1.11 stay: Wur is now called Ree, Tin keeps its name.
+- **Key velocity:** soft keys play quieter, hard ones a little louder (a
+  keyboard over MidiGate). On the electric pianos the tone follows too. The
+  organs keep one volume. SongBox and MelodyBox send velocity 100, the normal
+  volume, so their songs are as loud as before.
+- **No more clicks at the start of low bass notes** (FgB, WmB, Tri, SyB): they
+  came and went from note to note.
+- The new pianos need more DSP time than the other sounds, Phs the most
+  (measured in an emulator).
+- Known: Ree can click a little when a low note is struck again while it still
+  rings.
+
+### MidiGate 0.11 (first release)
+
+A gateway between the pedal's USB MIDI port and our effects. It works on the
+stock Zoom firmware of the G1on family, without MIDISTOMP (which has no build
+for these pedals):
+
+- A keyboard or DAW on a computer or phone plays SndBank in the patch, with key velocity.
+- The notes and the clock of MelodyBox and SongBox go out over USB, so a DAW can record them.
+- PC knob: by default the pedal ignores Program Change messages from USB while MidiGate is on, so a program button does not switch the patch.
+
+New since 0.10 (source only until now):
 
 - A host that closes and reopens its USB MIDI connection (an Android app switching source / target) no longer silences the pedal until the patch is reloaded: MidiGate sends even when the pedal's USB code shows no endpoints, and takes back a packet that the host does not collect within about 2 seconds (sent again once, then dropped).
 - One Active Sensing byte (FE) about every 30 seconds while nothing else is sent: the pedal kept answering System Exclusive requests for 200 seconds without a keepalive program in one test (should help, tested only briefly).
-- `--probe` build: test counters laid out per knob (see the effect's README). Tested on the B1Xon 1.30 with a phone; untested on other pedals or hosts.
+- Tested on the B1Xon 1.30 with a PC and a phone; untested on other pedals or hosts.
+- DSP cost 8 (was 4, an estimate): its load was measured in an emulator, about 3.6 % of an audio call.
 
 ## release-2026-12-28: SndBank 1.11.0
 

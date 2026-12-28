@@ -1,4 +1,4 @@
-"""EPiano (keys), shimmering Wurlitzer-style reed: two reeds a few cents apart
+"""EPiano (keys), shimmering reed piano: two reeds a few cents apart
 (slow beating) + a little 2nd harmonic into an asymmetric cubic soft clip
 (harder at the strike), DC blocked, fast tremolo (6.5 Hz, 30 %). Also plays
 its set's bass, unchanged. Engine: engine.py / engine.c. Table: low half reed 1

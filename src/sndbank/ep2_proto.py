@@ -71,7 +71,7 @@ def _vib(hz: float, cents: float) -> dict:
 RH_LOW = [(1, 1.0, "sin"), (2, 0.05, "cos")]
 FM_LOW = [(1, 1.0, "sin"), (2, 0.1, "cos")]
 
-# (name, doc, LOW, HIGH, REC, table): table "Wur" = Wur.py's table (cheap)
+# (name, doc, LOW, HIGH, REC, table): table "Ree" = Ree.py's table (cheap)
 CANDIDATES = [
     ("rh_tine", "Rhodes: sine body, light bark, tine at 8 x for ~70 ms",
      RH_LOW, _SINE, _rhodes(), None),
@@ -83,7 +83,7 @@ CANDIDATES = [
     ("rh_suitcase", "Rhodes Suitcase: rh_tine + deep tremolo (4.5 Hz, 25 %)",
      RH_LOW, _SINE, _rhodes(**_trem(4.5, 0.25)), None),
     ("rh_cheap", "rh_tine's record on EPiano's table (record only, no new table)",
-     None, None, _rhodes(), "Wur"),
+     None, None, _rhodes(), "Ree"),
     ("fm_ep1", "FM / DX E.Piano: sine body, tine at 14 x (~90 ms), 2nd harmonic attack (~0.5 s)",
      FM_LOW, _SINE, _fm(), None),
     ("fm_bright", "FM, 80s ballad: louder tine and attack",
@@ -93,7 +93,7 @@ CANDIDATES = [
     ("fm_chorus", "FM + slow vibrato (0.7 Hz, +- 4 cents): a chorused DX",
      FM_LOW, _SINE, _fm(**_vib(0.7, 4.0)), None),
     ("fm_cheap", "fm_ep1's record on EPiano's table (record only, no new table)",
-     None, None, _fm(), "Wur"),
+     None, None, _fm(), "Ree"),
 ]
 
 _SILENT = types.SimpleNamespace(render=lambda v: 0.0, LEVEL=0.0)
@@ -101,7 +101,7 @@ _SILENT = types.SimpleNamespace(render=lambda v: 0.0, LEVEL=0.0)
 
 def _inst(i: int):
     if i < 0:
-        return engine.Instrument(load("Wur"))
+        return engine.Instrument(load("Ree"))
     name, _doc, low, high, rec, tab = CANDIDATES[i]
     mod = types.SimpleNamespace(__name__=name, LOW=low, HIGH=high, REC=rec)
     return engine.Instrument(mod, load(tab, "table") if tab else None)
@@ -131,11 +131,11 @@ def main() -> None:
         bf = ex.submit(bass_track)
         keys = list(ex.map(keys_track, idx))
         bass = bf.result()
-    ref_level = load("Wur").LEVEL
+    ref_level = load("Ree").LEVEL
     ref = _rms(keys[0]) * ref_level
     for j, (i, k) in enumerate(zip(idx, keys)):
         lv = ref_level if i < 0 else ref / _rms(k)
-        name, doc = ("Wur", "the current EPiano (reference)") if i < 0 else CANDIDATES[i][:2]
+        name, doc = ("Ree", "the current EPiano (reference)") if i < 0 else CANDIDATES[i][:2]
         kk = [s * lv for s in k]
         mix = [max(-0.99, min(0.99, x + y)) for x, y in zip(kk, bass)]
         print(f"{j:2}: {name}: LEVEL {lv:.4f}  {doc}")

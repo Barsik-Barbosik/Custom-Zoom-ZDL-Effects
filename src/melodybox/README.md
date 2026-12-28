@@ -6,7 +6,7 @@ MelodyBox (`MeloBox`) plays two tracks of notes (for example a melody
 and a bass line) through SndBank (`src/sndbank/`), the sound source, on MIDI
 channels 1 and 2 (one SndBank in the patch plays every sender).
 Without SndBank, MelodyBox plays both tracks itself with a simple
-built-in voice each (a soft sawtooth synth, about as loud as SndBank's PB);
+built-in voice each (a soft sawtooth synth, about as loud as SndBank's FgB);
 SOUND1 / SOUND2 then show `Saw` (sound) and VOL1 / VOL2 set only its volume (the chosen
 SndBank sound is kept for when SndBank is back). The guitar signal passes
 through.

@@ -115,13 +115,14 @@ static inline void ss_run(SsVoice *v, const SsInst *restrict r, const SsBlk *res
     float k, tf, f, f2, oa, ob, ca, cb, x, c, y, a0, a1, a2, e0, e1, e2;
     float e = r->e, la = r->la, dc = r->dc;
     SS_VCOPY(w, *v);
-    a0 = w.env * (r->g0 + r->g1 * w.menv);             /* the read levels now (before a new note: a */
+    a0 = w.env * (r->g0 + r->g1 * w.menv) * w.vd;      /* the read levels now (before a new note: a */
     a1 = a0 * (r->r2 + r->q2 * w.menv + r->b2 * w.bp); /* ringing voice ramps to its levels, no step) */
     a2 = a0 * r->b3 * w.bp;
     if (w.trig) {
         w.trig = 0u;
+        w.vd = v->vdn;                                 /* the drive, by velocity */
         w.lp2 = 1.0f;
-        w.bp = r->bp0;
+        w.bp = r->bp0 * v->vs;                  /* the strike, by velocity */
         w.menv = w.menv * r->mk + r->m0;
         if (w.env < 0.001f) w.ip2 = w.ip2 * r->r0 + w.ip * r->m2;   /* ringing: its phase goes on */
     }
@@ -136,7 +137,7 @@ static inline void ss_run(SsVoice *v, const SsInst *restrict r, const SsBlk *res
     w.menv = w.menv * bk->ma8 + bk->sm * w.bp;
     w.bp *= bk->bdec8;
     w.gate -= ginc * (float)SS_BLK;
-    e0 = w.env * (r->g0 + r->g1 * w.menv);             /* ... at the block's end */
+    e0 = w.env * (r->g0 + r->g1 * w.menv) * w.vd;      /* ... at the block's end */
     e1 = e0 * (r->r2 + r->q2 * w.menv + r->b2 * w.bp);
     e2 = e0 * r->b3 * w.bp;
     e0 = (e0 - a0) * (1.0f / (float)SS_BLK);           /* steps per sample */

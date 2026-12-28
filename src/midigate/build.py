@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build MIDIGATE.ZDL: USB MIDI <-> midibus gateway (SFX 529, G1on family).
 
-  python -B build.py --out P            # --out required until a release
+  python -B build.py --out P            # release: ../../dist/MidiGate.ZDL
   python -B build.py --probe --out P    # + counters through Floppy's record row (qread.py)
 """
 
@@ -68,7 +68,7 @@ def build(out_zdl: Path, probe: bool) -> None:
         screen_image=make_screen(),
         knob_positions=[(i + 2, x, y) for i, (x, y) in enumerate(KNOB_SLOTS)],
         knob_bitmap=(1, 1, 11, bytes(11)),
-        dsp_cost=4.0,
+        dsp_cost=8.0,                                   # measured: ~3.6 % of a call (emulator bench), ~2.1 per 1 %
         **link_common(),
     ))
 
@@ -79,7 +79,7 @@ def main() -> None:
     if probe:
         args.remove("--probe")
     if len(args) != 2 or args[0] != "--out":
-        sys.exit("usage: python -B build.py [--probe] --out P  (--out required until a release)")
+        sys.exit("usage: python -B build.py [--probe] --out P  ")
     out = Path(args[1]).resolve()
     out.parent.mkdir(parents=True, exist_ok=True)
     build(out, probe)

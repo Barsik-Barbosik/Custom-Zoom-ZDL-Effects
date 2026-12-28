@@ -40,7 +40,7 @@ from zdl_build import c_init  # noqa: E402
 KEYS = {
     "JzO": "JzO",                   # jazz organ
     "RkO": "RkO",                   # rock organ
-    "Wur": "Wur",                   # electric piano
+    "Ree": "Ree",                   # electric piano
     "Mar": "Mar",                   # marimba
     "Kal": "Kal:Mar",               # kalimba on Mar's sine table
     "Syn": "Syn",                   # synth: two detuned saws
@@ -126,7 +126,7 @@ def load_member(member: str) -> tuple:
 
 
 def load_set(name: str) -> tuple:
-    """(keys, bass) of a KITS name ("Wur+FgB"): render(v) + LEVEL in that role."""
+    """(keys, bass) of a KITS name ("Ree+FgB"): render(v) + LEVEL in that role."""
     import engine
     out = []
     for role, member in zip(("keys", "bass"), KITS[name]):

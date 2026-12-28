@@ -14,7 +14,7 @@ here a new note starts a block), as BLK samples of these recurrences:
   lp2 *= dec;  env = env (rel + k (1 - att - rel)) + k att lp2   (k = gate open
                                               at the block's start)
   bp *= bdec;  menv = menv ma + bp mb
-  s0 = env (g0 + g1 menv), s1 = s0 (r2 + q2 menv + b2 bp), s2 = s0 b3 bp
+  s0 = env (g0 + g1 menv) vd (vd: the drive, 1 or by velocity), s1 = s0 (r2 + q2 menv + b2 bp), s2 = s0 b3 bp
   (block_steps(): the powers and sums that do BLK steps at once). At the
   block's start: tf = |ip3 / 2 - 2^30| (triangle 0..2^30), ip3 += BLK rot;
   the phase steps inc (pa + pb tf), inc (pc + pb tf).
@@ -26,7 +26,7 @@ One sample (C: two loops over the block, see engine.c):
   c = 2 clamp1(x);  y = 0.75 c + c^2 (e - 0.0625 c)   soft clip (+ even part)
   out = (y - lp) p3;  lp = lp la + y dc               DC blocker (la = 0: off)
   p3 = (t0 + ts sin(ip3) + tt tri(ip3)) post x level  (C: once per block)
-A new note: lp2 = 1, bp = bp0, menv = menv mk + m0, ip2 = ip2 r0 + ip m2.
+A new note: lp2 = 1, bp = bp0 vs (vs: the strike, 1 or by velocity), menv = menv mk + m0, ip2 = ip2 r0 + ip m2.
 
 REC fields are in signal units: g0, g1 per unit of LOW's sum, r2 / q2 / b2 /
 b3 per unit of HIGH's sum relative to LOW's; record() folds the table
@@ -213,7 +213,7 @@ class Instrument:
     def levels(self, v) -> tuple:
         """The read levels s0 (low), s1 (high), s2 (third), sn (noise), s3 (mid) of voice v now."""
         r = self.rec
-        s0 = v.env * (r["g0"] + r["g1"] * v.menv) * v.vsl
+        s0 = v.env * (r["g0"] + r["g1"] * v.menv) * v.vsl * v.vd
         sn = v.env * (r["n0"] + r["n1"] * v.bp) * v.vsl
         h = (r["r2"] + r["q2"] * v.menv + r["b2"] * v.bp) * v.vsb
         if r["mx"]:
@@ -233,7 +233,7 @@ class Instrument:
             v.tp = 0.0
             v.att = 1.0
             v.lp2 = 1.0
-            v.bp = r["bp0"]
+            v.bp = r["bp0"] * v.vs
             v.menv = v.menv * r["mk"] + r["m0"]
             v.ip2 = (v.ip2 * r["r0"] + v.ip * r["m2"]) & MASK
             v.bk = 0

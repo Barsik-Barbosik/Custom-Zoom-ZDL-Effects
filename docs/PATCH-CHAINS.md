@@ -15,9 +15,10 @@ work the same way, but it is untested.
 | [SongBox](../src/songbox/README.md) | Yes | Plays your chord song: bass and chords. Leads the others |
 | [MelodyBox](../src/melodybox/README.md) | Yes | Plays your melody (two tracks, e.g. a melody and a bass line) |
 | [DrumBox](../src/drumbox/README.md) | Yes | Plays the drums |
-| [SndBank](../src/sndbank/README.md) | Yes | The instrument: plays the notes of SongBox and MelodyBox with nicer sounds (28: organs, electric pianos, guitars, basses, marimba, synths, ...). Also stores data |
-| [SndBank2](../src/sndbank2/README.md) | Yes | The same instrument with 127 sounds instead of 28. Use it **instead of** SndBank, never both |
+| [SndBank](../src/sndbank/README.md) | Yes | The instrument: plays the notes of SongBox and MelodyBox with nicer sounds (34: organs, electric pianos, guitars, basses, marimba, synths, ...). Also stores data |
+| [SndBank2](../src/sndbank2/README.md) | Yes | The same instrument with 127 sounds instead of 34, but SndBank's sounds are better: start with SndBank. Also stores data. Use it **instead of** SndBank, never both |
 | [Floppy](../src/floppy/README.md) | No | Silent. Gives SongBox or MelodyBox more room to save the song |
+| [MidiGate](../src/midigate/README.md) | No | Silent. Connects the patch with USB MIDI: a keyboard on a computer or phone plays SndBank, and the notes of SongBox and MelodyBox go to the computer. G1on family only |
 
 Think of it as a small band:
 
