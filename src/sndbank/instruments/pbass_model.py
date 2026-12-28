@@ -1,4 +1,4 @@
-"""Precision bass model for SongBox: harmonic amplitudes from a plucked
+"""Precision bass model for SndBank: harmonic amplitudes from a plucked
 string (plucked at `pluck`, sensed by a pickup at `pickup`, fractions of the
 string from the bridge; velocity pickup ~ 1 / h^k; tone pot low-pass at
 harmonic hc) mapped onto the one instrument engine (engine.py):
@@ -88,6 +88,9 @@ VARIANTS = [
     variant("pick_drive", "pick into drive, rock",
             0.12, 0.9, 16, g0=1.3, e=0.07, r2=0.6, q2=0.7, ma=600, b2=1.0, bdec=40,
             b3=0.3, sh=4, att=1, dec=5000),
+    variant("slap", "thumb slap: hard click, very bright attack that closes fast",
+            0.08, 0.7, 20, g0=1.0, e=0.07, r2=0.5, q2=1.0, ma=250, b2=2.0, bdec=25,
+            b3=0.6, sh=4, att=1, dec=2500, rel=40),
 ]
 
 

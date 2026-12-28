@@ -322,3 +322,49 @@ mean of a call 22.6 % -> 17.0 %, worst call unchanged at ~50 %, frames identical
   tables; 0.7 ms of lag in pause / resume is not audible.
 - **Locals in a byte-store loop:** a store through a `uint8_t *` may alias any struct field, so an
   encoder that keeps its state in a struct reloads it every byte; copy the state into locals first.
+
+## 11. String models (SndBank's guitars and clavinets)
+
+Offline bench (`c6xzdl`, L1 emptied before every call), four held notes, output equal to the old
+code within 3e-6:
+
+| | Before | After |
+|---|---|---|
+| Clavinets, held | 20.9 % | 14.4 % |
+| Other strings, held | 14.7-16.3 % | 12.2-12.9 % |
+| Call in which a four-note chord starts, first chord | 62-68 % | 37-41 % |
+| The same, next chords | 36-39 % | 18-20 % |
+
+- **Group a filter so that the last output waits for one multiply and one add only.** All-pass
+  `eta * (x - y1) + x1` as `(eta * x + x1) - eta * y1`: 13 -> 8 cycles per sample. Two-pole
+  `(b0 * d - a2 * y2) - a1 * y1` instead of `b0 * d - a1 * y1 - a2 * y2`: 13 -> 9 with two
+  resonances in one loop (half the loops).
+- **A clip in the same loop as a filter stops the pipelining** (carried bound 62 cycles). Filter
+  loop, clip loop, mix loop through 8 floats of scratch: 8 + 3 + 2 cycles per sample.
+- **Delay line in one piece:** the ring's size a multiple of the block, its first block repeated
+  behind its end. Every block is read and written with a plain pointer, in place: no wrap test, no
+  copy to scratch and back.
+- **One note start per call:** after a note on the receiver stops reading; the rest of a chord
+  follows in the next calls (0.18 ms per note).
+- A sine over less than half a cycle needs no `_fabsf`: that brought its loop under the 48-cycle limit.
+
+## 12. A sound source under strummed chords (SndBank)
+
+Same bench, a bass and a three-note chord struck again and again (5 strums, a gap between them):
+
+| | Before | After |
+|---|---|---|
+| Mean, organs / e-pianos / synths | 12.4-15.9 % | 11.1-13.6 % |
+| Mean, long-ringing mallets | 17.4-17.6 % | 13.4-13.7 % |
+| Mean, string sounds | 13.5-17.0 % | 12.9-14.5 % |
+| Calls in which notes start (not the very first), strings | 26-30 % | 22-24 % |
+
+- **Measure the playing, not only a held chord.** Each strum took new voices while the last ones still
+  rang: up to 8 voices for a 4-note part. A note now goes back to the voice that played it last.
+- **A voice struck again while it rings must not jump.** Wavetable voice: work out the ramp's start
+  levels before the new note resets the envelopes, and leave the second read's phase alone. String:
+  keep the delay line and add the new pluck to it.
+- Compiling for speed (`--opt_for_space=1`, was 3) gave ~1.2 points for ~400 B with identical output: an effect
+  far below the load limit has no reason to be built for size. Check for `DINT` / `RINT` again after
+  such a change: a small `while (note >= 12)` loop got them (now a multiply and a shift).
+- Skip a sine for an LFO whose depth is 0.

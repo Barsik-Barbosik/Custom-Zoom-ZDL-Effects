@@ -1,4 +1,4 @@
-"""SongBox instruments: chords (keys) parts and bass parts, from
+"""SndBank's wavetable instruments: chords (keys) parts and bass parts, from
 instruments/ (one file per instrument, as DrumBox's drums/).
 
 Every instrument runs on one engine, instruments/engine.c (Python mirror
@@ -10,15 +10,14 @@ REC (engine.DEFAULTS fields that differ). A keys instrument can play the
 bass too, at BASS_LEVEL (default LEVEL). A member "rec:table" plays the record of one file on
 the table of another (a record-only file: ROLE, LEVEL, REC; a table-only
 file: LOW, HIGH, GAIN), so one record can serve several tables and one
-table several records (pluck.py on saw).
+table several records (Plk.py on Syn's).
 
-The Keys knob picks a KEYS part, the Bass knob a BASS part, each with a
-level (value = part * LEVELS + level, "OJ:70"). c_header() writes
-songbox_instr.h: the table terms (one table per table file used, first use
+c_header() writes sndbank_instr.h: the table terms (one table per table file used, first use
 order), the records as byte indexes into a pool of distinct words (unpacked
 into the state by ss_wt_build), per part (chords parts, then bass parts) its
-id (record | table << 4), level and knob name, each as an initializer
-(c_init) of a songbox.c SsConst member.
+id (record | table << 8), level and knob name, each as an initializer
+(c_init) of a sndbank.c SsConst member. A file is
+named as its sound on the knob; the knob order is sndbank.c's sound list.
 """
 
 from __future__ import annotations
@@ -34,29 +33,42 @@ INST_DIR = HERE / "instruments"
 for _d in (HERE, INST_DIR):                             # instrument files import inst_lib, engine
     if str(_d) not in sys.path:
         sys.path.append(str(_d))
+sys.path.append(str(HERE.parent.parent / "build"))      # zdl_build
+from zdl_build import c_init  # noqa: E402
 
-# chords parts in Keys knob order: knob name -> member
+# chords (keys) parts: id -> member
 KEYS = {
-    "OJ": "organ1",                 # Organ1: jazz organ
-    "OR": "organ2",                 # Organ2: rock organ
-    "EP": "epiano",                 # electric piano
-    "Mr": "marimba",
-    "Kl": "kalimba:marimba",        # kalimba on the marimba's sine table
-    "Sy": "saw",                    # synth: two detuned saws
-    "Pk": "pluck:saw",              # pluck: the saw, -60 dB after 400 ms
+    "JzO": "JzO",                   # jazz organ
+    "RkO": "RkO",                   # rock organ
+    "Wur": "Wur",                   # electric piano
+    "Mar": "Mar",                   # marimba
+    "Kal": "Kal:Mar",               # kalimba on Mar's sine table
+    "Syn": "Syn",                   # synth: two detuned saws
+    "Plk": "Plk:Syn",               # pluck on Syn's saw, -60 dB after 400 ms
+    "VxO": "VxO",                   # 60s combo organ
+    "ThO": "ThO",                   # theatre organ, deep tremulant
+    "Tin": "Tin",                   # bright tine electric piano
+    "SqL": "SqL",                   # square lead
+    "Chp": "Chp",                   # chiptune pulse
+    "SyB": "SyB",                   # synth bass
+    "Acd": "Acd",                   # acid
+    "Fth": "Fth",                   # fifth lead
+    "WhO": "WhO",                   # ballad organ, low drawbar + whistle
 }
-# bass parts in Bass knob order: knob name -> member; a keys instrument plays its own bass
+# bass parts: id -> member; a keys instrument plays its own bass
 BASS = {
-    "PB": "pbass",                  # precision bass (bass guitar)
-    "OJ": "organ1",                 # Organ1's bass
-    "OR": "organ2",                 # Organ2's bass
-    "Sy": "saw",                    # the synth's (saw) bass
-    "Tr": "tri",                    # triangle bass
+    "FgB": "FgB",                   # precision bass (bass guitar)
+    "JzO": "JzO",                   # the jazz organ's bass
+    "RkO": "RkO",                   # the rock organ's bass
+    "Syn": "Syn",                   # the synth's (saw) bass
+    "Tri": "Tri",                   # triangle bass
+    "WmB": "WmB",                   # precision bass, tone rolled off
+    "RdB": "RdB",                   # precision bass, long sustain
 }
-# Knob texts <= 5 characters ("PB:70"): MS pedals right-align values, a
+# Knob texts <= 5 characters ("FgB"): MS pedals right-align values, a
 # 6-character text touches its left neighbour (knob 3 next to knob 2)
-# knob value = part * LEVELS + level; level shown x 5 ("PB:70"), gain =
-# shown / 50 (50 = x1, as the old Volume); defaults OJ:70 / PB:70 (the
+# knob value = part * LEVELS + level; level shown x 5, gain =
+# shown / 50 (50 = x1, as the old Volume); defaults 70 (the
 # old Volume 70)
 LEVELS = 20
 KEYS_DEFAULT = 0 * LEVELS + 14
@@ -66,9 +78,9 @@ BASS_DEFAULT = 0 * LEVELS + 14
 MASTER = 1.19 / 7.0
 LVL_DIV = 4096                              # C levels: bytes, level = byte / LVL_DIV
 
-for _t in list(KEYS) + list(BASS):          # knob text: name + ":70" in 5 characters
-    assert _t.isascii() and 0 < len(_t) <= 2, f"part name {_t!r} over 2 characters"
-# every chords x bass pair, by name: (keys member, bass member) (proto.py)
+for _t in list(KEYS) + list(BASS):          # part names: at most 3 characters
+    assert _t.isascii() and 0 < len(_t) <= 3, f"part name {_t!r} over 3 characters"
+# every chords x bass pair, by name: (keys member, bass member) (song_proto.py)
 KITS = {f"{k}+{b}": (KEYS[k], BASS[b]) for k in KEYS for b in BASS}
 
 
@@ -82,7 +94,7 @@ def load(iid: str, what: str = "both"):
     """instruments/<iid>.py as a module, its contract checked for what:
     "rec" (ROLE, LEVEL, REC), "table" (LOW) or "both"."""
     path = INST_DIR / f"{iid}.py"
-    spec = importlib.util.spec_from_file_location(f"songbox_inst_{iid}", path)
+    spec = importlib.util.spec_from_file_location(f"sndbank_inst_{iid}", path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     need = {"rec": ("ROLE", "LEVEL", "REC"), "table": ("LOW",)}
@@ -114,7 +126,7 @@ def load_member(member: str) -> tuple:
 
 
 def load_set(name: str) -> tuple:
-    """(keys, bass) of a KITS name ("EP+PB"): render(v) + LEVEL in that role."""
+    """(keys, bass) of a KITS name ("Wur+FgB"): render(v) + LEVEL in that role."""
     import engine
     out = []
     for role, member in zip(("keys", "bass"), KITS[name]):
@@ -122,13 +134,6 @@ def load_set(name: str) -> tuple:
         out.append(types.SimpleNamespace(render=engine.Instrument(mod, tab).render,
                                          LEVEL=level(mod, role, tab)))
     return tuple(out)
-
-
-def c_init(name: str, what: str, rows: list) -> list:
-    """#define name { rows }: a table's initializer for a member of songbox.c's
-    SsConst (all tables in one struct: one base address, one relocation pair
-    per function instead of one per table); what = the member, as a comment."""
-    return [f"#define {name} {{   /* {what} */ \\"] + [f"    {r} \\" for r in rows] + ["}"]
 
 
 def rec_words(rec: dict) -> list:
@@ -160,7 +165,7 @@ def c_header(path: Path) -> None:
         for lst, x in ((recs, r), (tabs, t)):
             if x not in lst:
                 lst.append(x)
-    assert len(recs) <= 16 and len(tabs) <= 16, "part ids: record | table << 4"
+    assert len(recs) <= 256 and len(tabs) <= 256, "part ids: record | table << 8"
     terms, ends = [], []
     for t in tabs:
         it = inst[next(m for m in members if parts(m)[1] == t)]
@@ -171,12 +176,12 @@ def c_header(path: Path) -> None:
 
     def sid(m: str) -> int:
         r, t = parts(m)
-        return recs.index(r) | tabs.index(t) << 4
+        return recs.index(r) | tabs.index(t) << 8
     # rows per call: ~2,000 cycles of table build (a term ~4, a table half ~25)
     step = max(1, min(32, 2000 // (4 * len(terms) + 25 * len(ends))))
     L = ["/* Generated by build.py from sets.py + instruments/ -- do not edit.",
-         " * Included by songbox.c before SsConst (tables as its initializers). */",
-         "#ifndef SONGBOX_INSTR_H", "#define SONGBOX_INSTR_H",
+         " * Included by sndbank.c before SsConst (tables as its initializers). */",
+         "#ifndef SNDBANK_INSTR_H", "#define SNDBANK_INSTR_H",
          '#include "instruments/engine.h"',
          f"#define SS_WT_BITS {WT_BITS}u",
          f"#define SS_WT_N {WT_N}u            /* wavetable words per cycle (+ 1 guard word) */",
@@ -244,7 +249,7 @@ def c_header(path: Path) -> None:
           "#define SS_INSTR_NAMES_INIT "
           + " ".join('"' + t + "\\0" + '"' for t in names[:-1]) + f' "{names[-1]}"',
           "/* per part (chords parts, then bass parts): instrument (record |",
-          " * wavetable << 4) and level: ss_part_id / ss_part_lvl[SS_NKEYI + SS_NBASSI]",
+          " * wavetable << 8) and level: ss_part_id / ss_part_lvl[SS_NKEYI + SS_NBASSI]",
           " * (" + ", ".join(names) + ")",
           f" * (level * SS_LVL_DIV, quantized: <= {lvl_err * 100:.2f} % off) */",
           f"#define SS_LVL_DIV {LVL_DIV}.0f",

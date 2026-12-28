@@ -27,6 +27,13 @@ def find_ti_root() -> Path:
     sys.exit("[build] TI C6000 CGT not found. Install it or set TI_CGT_ROOT.")
 
 
+def c_init(name: str, what: str, rows: list) -> list:
+    """#define name { rows }: a table's initializer for a member of the effect's
+    SsConst (all tables in one struct: one base address, one relocation pair
+    per function instead of one per table); what = the member, as a comment."""
+    return [f"#define {name} {{   /* {what} */ \\"] + [f"    {r} \\" for r in rows] + ["}"]
+
+
 def encode_rle(c) -> bytes:
     """Zoom RLE with runs capped at 257 (as G1XPeek's build.py)."""
     raw = [sum(1 << z for z in range(8) if c.pixels[yb * 8 + z][x])

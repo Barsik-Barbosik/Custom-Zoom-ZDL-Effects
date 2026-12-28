@@ -1,4 +1,4 @@
-"""Render the own voices of voices/own.py (appended to gm.GM as programs
+"""Render the own voices of instruments/own.py (appended to gm.GM as programs
 113..) on gm2_grid.py's phrase, same RMS for every file.
 
     python -B own_grid.py            all -> preview/own127/<nnn>_<name>.wav + index.txt
@@ -11,8 +11,8 @@ from multiprocessing import Pool
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-SONGBOX = HERE.parent / "songbox"                # instruments/: engine.py, inst_lib.py
-for _d in (HERE, HERE / "voices", SONGBOX, SONGBOX / "instruments"):
+SNDBANK = HERE.parent / "sndbank"                # instruments/: engine.py, inst_lib.py
+for _d in (HERE, HERE / "instruments", SNDBANK, SNDBANK / "instruments"):
     if str(_d) not in sys.path:
         sys.path.insert(0, str(_d))
 import gm  # noqa: E402

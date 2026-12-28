@@ -1,7 +1,7 @@
 """SndBank 2's 127 sounds in knob order, grouped by kind of instrument (not GM
 order): ORDER[i] = (source, name), sound code i + 1 (0 = None). source = a GM
-program number (voices/gm.py) or the name of an own voice
-(voices/own.py); name = 3 characters shown on the knob.
+program number (instruments/gm.py) or the name of an own voice
+(instruments/own.py); name = 3 characters shown on the knob.
 """
 
 from __future__ import annotations
@@ -39,7 +39,7 @@ if __name__ == "__main__":          # python -B order.py: the checks
     import sys
     from pathlib import Path
     here = Path(__file__).resolve().parent
-    for d in (here / "voices", here.parent / "songbox", here.parent / "songbox" / "instruments"):
+    for d in (here / "instruments", here.parent / "sndbank", here.parent / "sndbank" / "instruments"):
         sys.path.insert(0, str(d))
     from gm import DROP, GM
     from own import OWN

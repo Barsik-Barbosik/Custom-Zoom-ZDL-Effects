@@ -9,8 +9,8 @@
  * pattern picked per run of bars with that rhythm, again on every pass),
  * Tempo
  * (Pedal, 40..250 BPM), Bass and Keys (a sound of the sound source and its
- * level, value = sound * 20 + level, shown "OJ:70": 00 = off .. 95, 50 =
- * x1; drums follow at every level; at most SS_NSND sounds: the Rhythm knob
+ * level, value = sound code | volume step, the names read from the sound
+ * source's list; drums follow at every level; at most SS_NSND sounds: the Rhythm knob
  * is a store knob, read from its patch column, so its max isn't bound by a
  * range law). They are storage knobs: names and texts "Data",
  * locked as MelodyBox's: a turn is undone by the edit handler
@@ -123,7 +123,7 @@
 #include "cpuprobe.h"                   /* load meter, probe builds only */
 #endif
 #include "songpack.h"
-#include "songbox_sound.h"              /* patterns + note steps, from proto.py */
+#include "songbox_sound.h"              /* patterns + note steps, from sound.py */
 #include "songbox_drums.h"              /* per style: DrumBox beat, fills; swing amounts */
 /* the own port / info header: the area's end (checked at the entry) */
 #define SS_AREA_END(d) (*(const volatile uint32_t *)(uintptr_t)((d) + 4u) & ~7u)
@@ -1049,8 +1049,8 @@ fresh:
 }
 
 /* ------------------------------------------------------------- player
- * Mirror of proto.py's renderer (16th steps by a phase accumulator
- * instead of whole samples per step); the instruments in instruments/. */
+ * Mirror of SndBank's song_proto.py renderer (16th steps by a phase
+ * accumulator instead of whole samples per step). */
 
 /* Voice j's trigger into the prepared events (ss_events). */
 SS_COLD(ss_trigger)
@@ -1059,7 +1059,7 @@ static void ss_trigger(SsState *st, uint32_t j, uint32_t note, float gate)
     float inc = SS_INC0;
     st->pnote[j] = note;                /* note 0 = MIDI 0 (SS_INC0: 8.18 Hz) */
     while (note >= 12u) { note -= 12u; inc *= 2.0f; }
-    for (; note; --note) inc *= SS_SEMI;    /* equal temperament, as proto.py's FREQ */
+    for (; note; --note) inc *= SS_SEMI;    /* equal temperament, as sound.py's FREQ */
     st->pinc[j] = inc;
     st->pgate[j] = gate;
     st->pact = (st->pact & ~(3u << (2u * j))) | 2u << (2u * j);
@@ -1619,7 +1619,7 @@ static void ss_slist(SsState *st, uint32_t d3, uint32_t me, uint32_t s)
 
 /* One call of the player: the sequencer steps sample by sample; an event
  * (a 16th is thousands of samples long: at most one per call) takes effect
- * at the start of the call, up to 7 samples early (proto.py's renderer: at
+ * at the start of the call, up to 7 samples early (song_proto.py's renderer: at
  * its sample): notes to the sound source over the bus, or the own voices
  * (8 samples, summed in st->acc, added to both channels of ctx[5]). */
 ZM_INLINE(ss_play)
@@ -2192,7 +2192,7 @@ static int ss_text(uint32_t k, uint32_t v, char *s)
             s[n] = (char)(t + (t < 11u ? '0' - 1u : t < 37u ? 'A' - 11u : 'a' - 37u));
         s[n] = 0;
         return n;
-    } else if (k >= SS_K_BASS) {        /* Bass / Keys: the list's sound name "PB", "Saw" (no list), "None" */
+    } else if (k >= SS_K_BASS) {        /* Bass / Keys: the list's sound name "JzO", "Saw" (no list), "None" */
         h = v - 1u;                     /* the list entry (none: wraps) */
         w = v ? SS_S_INSTR : SS_S_INSTR + 1u;
         if (st && h < st->src) {      /* the entry's name characters */

@@ -1,5 +1,4 @@
-"""Triangle synth (keys record + its wavetable; as a kit's bass: the +T
-kits and BassT): a plain gated wave, 5 ms attack, 150 ms release, no clip
+"""Triangle synth (keys record + its wavetable; plays as a bass): a plain gated wave, 5 ms attack, 150 ms release, no clip
 colour (in at 1/64, out x 64 / 1.5), no second read. Band-limited
 triangle: odd harmonics 1..13, 1/n^2 with alternating sign (sin terms),
 scaled to a peak of 1 (the record's gains are per unit of the table's

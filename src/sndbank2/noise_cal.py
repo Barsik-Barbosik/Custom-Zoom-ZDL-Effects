@@ -1,5 +1,5 @@
-"""Calibrate the noise and transient levels of the GM sounds (voices/gm.py)
-against their own tones, writing voices/noise_cal.json (factors on n0 /
+"""Calibrate the noise and transient levels of the GM sounds (instruments/gm.py)
+against their own tones, writing instruments/noise_cal.json (factors on n0 /
 n1 / tg).
 
     python -B noise_cal.py
@@ -21,8 +21,8 @@ from multiprocessing import Pool
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-SONGBOX = HERE.parent / "songbox"                # instruments/: engine.py, inst_lib.py
-for _d in (HERE, HERE / "voices", SONGBOX, SONGBOX / "instruments"):
+SNDBANK = HERE.parent / "sndbank"                # instruments/: engine.py, inst_lib.py
+for _d in (HERE, HERE / "instruments", SNDBANK, SNDBANK / "instruments"):
     if str(_d) not in sys.path:
         sys.path.insert(0, str(_d))
 from engine import Instrument  # noqa: E402
@@ -30,7 +30,7 @@ from gm import GM, PROGRAMS, gm_mod  # noqa: E402
 from inst_lib import SR, Voice  # noqa: E402
 from transients import ID  # noqa: E402
 
-OUT = HERE / "voices" / "noise_cal.json"
+OUT = HERE / "instruments" / "noise_cal.json"
 BED = {65: -34, 66: -34, 67: -34, 68: -40, 73: -34, 74: -34, 75: -34, 53: -38, 54: -38, 92: -38,
        41: -40, 42: -40, 43: -40, 44: -40, 111: -36}
 BED_DEFAULT = -36

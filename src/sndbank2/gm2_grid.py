@@ -1,4 +1,4 @@
-"""Render the 100 SndBank 2 sounds (voices/gm.py gm_mod: velocity, key-follow,
+"""Render the 100 SndBank 2 sounds (instruments/gm.py gm_mod: velocity, key-follow,
 mid band, register tables, transient one-shots) on a phrase with velocities
 and a wide register run.
 
@@ -22,8 +22,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "preview" / "gm2"       # --out NAME: preview/NAME
-SONGBOX = HERE.parent / "songbox"                # instruments/: engine.py, inst_lib.py
-for _d in (HERE, HERE / "voices", SONGBOX, SONGBOX / "instruments"):
+SNDBANK = HERE.parent / "sndbank"                # instruments/: engine.py, inst_lib.py
+for _d in (HERE, HERE / "instruments", SNDBANK, SNDBANK / "instruments"):
     if str(_d) not in sys.path:
         sys.path.insert(0, str(_d))
 from atom_grid import FREQ, NSTEPS, STEP, TAIL  # noqa: E402

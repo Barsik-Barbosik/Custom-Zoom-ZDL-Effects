@@ -66,13 +66,13 @@ layout as on the G1on. The MS-60B has 4 slots per patch.
 ## Install
 
 `SongBox.ZDL` (32,334 B, from the [Releases](../../../../releases) page or
-`../../dist/`) needs 8 free flash blocks; `SndBank.ZDL` 4 more.
+`../../dist/`) needs 8 free flash blocks; `SndBank.ZDL` 6 more.
 It is in the **SFX** category (gid 7, fxid 521) and declares a DSP cost
 of 52 (Floppy 1, DrumBox 60) of the patch's 210. Install them as described
 in the [main README](../../README.md#install), then put SongBox, SndBank
 right after it and (optionally) DrumBox into one patch.
 
-Use SndBank (9 sounds) or SndBank2 (127 sounds) as the sound source, not both.
+Use SndBank (28 sounds) or SndBank2 (127 sounds) as the sound source, not both.
 
 ## Controls
 
@@ -104,8 +104,8 @@ own knobs 4-9 (Data) and saved with the patch.
 | Option | Question | Values |
 |---|---|---|
 | TEMPO | Song tempo is: | Pedal (default), 40–250: tempo in BPM, 1 BPM steps; Pedal = the pedal's tempo: G1on / G1Xon / B1on / B1Xon the BPM of the settings menu and the rhythm / looper; MS pedals the tap tempo / TEMPO setting (untested); MIDISTOMP the MIDI clock's tempo while it runs. A driven DrumBox follows it |
-| BASS | Bass sound is: | PB:00 – Pk:95: bass sound and level (default PB:70): the SndBank's sounds (PB = bass guitar, Tr = triangle bass, OJ = jazz organ, OR = rock organ, EP = electric piano, Mr = marimba, Kl = kalimba, Sy = synth, Pk = plucked synth). Level 00 (off) to 95 in steps of 5, 50 = unchanged. Turning goes through the levels of one sound (PB:00 … PB:95), then the next sound (Tr:00). A new sound plays from the next note. Without a SndBank: Sw:00 – Sw:95 (the own saw) |
-| KEYS | Keys sound is: | PB:00 – Pk:95: chords sound and level (default OJ:70), as BASS |
+| BASS | Bass sound is: | `None` (silent), then the sounds of the patch's sound bank by name: [SndBank's list](../sndbank/README.md) or [SndBank2's](../sndbank2/README.md). A new sound plays from the next note. Without a sound bank: `Saw` (the own voice). The volume is a separate option (BVOL) |
+| KEYS | Keys sound is: | The sound of the chords, as BASS; its volume is KVOL |
 | RHY1 | Rhy1 plays beat: | Randm, 149 patterns ([Patterns](#patterns)): the pattern played by rhythm 1 |
 | RHY2 | Rhy2 plays beat: | as RHY1, for rhythm 2 |
 | RHY3 | Rhy3 plays beat: | as RHY1, for rhythm 3 |
@@ -343,11 +343,7 @@ and chords swing with it.
 |---|---|
 | `songbox.c` | Audio function `Fx_SFX_SongBox`: editor, packer, player, DrumBox control |
 | `build.py` | Generates the headers, runs `cl6x`, then the linker |
-| `instruments/` | Played by SndBank (since SongBox sends its notes there): `engine.c` (the one instrument engine: a wavetable voice driven by a record, `SsInst` in `engine.h`) and its Python mirror `engine.py`; one `<id>.py` per instrument with its record and wavetable harmonics: `epiano`, `organ1` (jazz organ), `organ2` (rock organ), `pbass` (precision bass; `pbass_model.py` = the string model and its variants); `tri` (triangle synth; the triangle bass), `saw` (two detuned saws), `pluck` (pluck record, played on the saw's table), `marimba`, `kalimba` (record on the marimba's table); `inst_lib.h` C helper |
-| `inst_lib.py` | Helpers shared by the instrument models (sine, decay coefficients, voice) |
-| `sets.py` | The Keys and Bass knobs' instruments (`"record:table"` to pair one file's record with another's wavetable) → `songbox_instr.h` |
-| `proto.py` | Patterns and note increments → `songbox_sound.h`; renders WAV prototypes of each set |
-| `pbass_proto.py` | Renders the precision bass variants of `instruments/pbass_model.py` as WAVs (bass alone, then with electric piano) |
+| `sound.py` | Patterns and note increments → `songbox_sound.h` |
 | `patterns/patterns.json` | The 149 patterns: bass, chords and DrumBox beat / fills (format in `song_patterns.py`) |
 | `patterns/song_patterns.py` | Reads and checks `patterns.json` |
 | `packer/songseq.py` | Reference model of the song stream format (packer + unpacker) |
@@ -356,8 +352,7 @@ and chords swing with it.
 | `packer/songpack_vectors.txt` | Test vectors for the packer |
 | `screen.png` | The 128x64 screen image |
 
-Generated (edit their sources, not them): `songbox_sound.h` (`proto.py`),
-`songbox_instr.h` (`sets.py` + `instruments/`),
+Generated (edit their sources, not them): `songbox_sound.h` (`sound.py`),
 `songbox_drums.h` (DrumBox's `patterns.py` + `patterns.json`),
 `songbox_tests.h` (`songpack.py`, not used by the current build).
 
@@ -376,8 +371,6 @@ python -B build.py --rhythms N --out PATH   # test build with only the first N r
 python -B build.py --cost C --out PATH # test build declaring DSP cost C (heavy patch tests)
 python -B build.py --x2 | --x3 | --w1 --out PATH   # CPU test builds: pass-through / no player / busy wait of Keys %
 python -B build.py --tests             # only regenerate songbox_tests.h (no TI needed)
-python -B proto.py [--set EP+PB]       # chords + bass prototypes -> preview/*.wav
-python -B pbass_proto.py               # precision bass variants -> preview/pbass_*.wav
 ```
 
 After building check: `.fardata: 4 bytes`, the `.obj` relocations each

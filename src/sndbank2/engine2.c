@@ -1,4 +1,4 @@
-/* SndBank 2's instrument engine: SongBox's wavetable voice (src/songbox/
+/* SndBank 2's instrument engine: SndBank's wavetable voice (src/sndbank/
  * instruments/engine.c) plus the model's extensions (engine.py EXTRA): a
  * pitch envelope, FM / ring mod (SsInst.mx) and a noise source. Mirror:
  * engine.py (the sample formula is in its docstring). Included by

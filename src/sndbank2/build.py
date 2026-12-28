@@ -3,7 +3,7 @@
   python -B src/sndbank2/gen.py                       # writes sndbank2_instr.h (GM programs 1..112 without gen.DROP)
   python -B src/sndbank2/build.py --out P             # P = scratchpad
 
-SndBank (src/sndbank/) with the sounds of voices/gm.py (gen.py) on
+SndBank (src/sndbank/) with the sounds of instruments/gm.py (gen.py) on
 the model's engine extensions (engine2.c). See sndbank2.c. Probe: not for
 the pedal yet (all wavetables built at once, info record too long).
 """
@@ -28,7 +28,7 @@ NOTEBUS = PROJECT / "src" / "common" / "notebus"
 MIDIBUS = PROJECT / "src" / "common" / "midibus"
 FXINFO = PROJECT / "src" / "common" / "fxinfo"
 CPUPROBE = PROJECT / "src" / "common" / "cpuprobe"
-SONGBOX = PROJECT / "src" / "songbox"                 # instruments/inst_lib.h
+SNDBANK = PROJECT / "src" / "sndbank"                 # instruments/inst_lib.h
 SPACE = 3                                               # --opt_for_space, as SongBox (the engine's loops)
 DSP_COST = 40.0                                         # measured: ~17-19 % of a call (chain meter, emulator bench), ~2.1 per 1 % of the 210 budget
 KNOB_SLOTS = [(1, 0), (126, 0), (127, 0)]                # blank 1x1 knobs, outside the frame
@@ -75,7 +75,7 @@ def build(out_zdl: Path, cpuprobe: bool = False, cpuparts: bool = False, chain: 
         defines += ["SB_VOX=1"]
     if chain:                                             # chain meter stamp (chainmeter.h)
         defines += ["CH_STAMP=1", "CH_REPORT=1"]       # stamp + report (the reporter lives here)
-    compile_c(HERE / "sndbank2.c", obj, include=[HERE, ZMENU, NOTEBUS, MIDIBUS, FXINFO, SONGBOX, CPUPROBE],
+    compile_c(HERE / "sndbank2.c", obj, include=[HERE, ZMENU, NOTEBUS, MIDIBUS, FXINFO, SNDBANK, CPUPROBE],
               defines=defines, space=SPACE)
     link(LinkerConfig(
         effect_name="SndBank2",

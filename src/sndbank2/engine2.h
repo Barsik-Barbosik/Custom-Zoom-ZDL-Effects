@@ -1,6 +1,6 @@
 /* The instrument record SsInst of SndBank 2's engine (engine2.c; Python:
  * engine.py FLOATS + EXTRA floats, then INTS + mx, in this order; gen.py
- * writes the record words). SongBox's engine (src/songbox/instruments/
+ * writes the record words). SndBank's engine (src/sndbank/instruments/
  * engine.h) plus the model's extensions: pitch envelope, FM / ring mod,
  * noise, velocity / key-follow, a mid band, register tables, one-shots. */
 

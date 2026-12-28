@@ -1,13 +1,13 @@
-"""Marimba (keys; Keys knob Mr): warm and woody, an octave above
+"""Marimba (keys): warm and woody, an octave above
 the note: a sine + the bar's tuned 4th partial (3.93 x, HIGH on its own
 phase ip2 at pc) as a short knock (~60 ms, b2 bp), soft 1 ms mallet, short
-decay. The table (two sines, peak 1) also serves kalimba.py (kalimba:marimba)."""
+decay. The table (two sines, peak 1) also serves Kal.py (Kal:Mar)."""
 
 from inst_lib import coef, rise
 from engine import TWO32
 
 ROLE = "keys"
-LEVEL = 0.1120                  # 30 % of keys-alone RMS = EPiano's, then + 20 %
+LEVEL = 0.1990                  # by loudness (short): ~3 dB under the organs
 LOW = [(1, 1.0, "sin")]
 HIGH = [(1, 1.0, "sin")]
 _PRE = 1.0 / 64.0

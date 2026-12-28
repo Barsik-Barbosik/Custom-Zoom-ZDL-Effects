@@ -1,6 +1,6 @@
 /*
  * SndBank 2 (size probe): SndBank with a bank of 127 sounds (GM programs,
- * voices/gm.py, and own voices, own.py; order.py) on its own engine copy (engine2.c: SongBox's
+ * instruments/gm.py, and own voices, own.py; order.py) on its own engine copy (engine2.c: SongBox's
  * wavetable voice + pitch envelope, FM / ring mod, noise). Everything else
  * is SndBank's (sndbank.c: MIDI in channels 1-6 from every sender, 8 shared
  * voices, 9 locked storage knobs "Data", the sound list as an info block).

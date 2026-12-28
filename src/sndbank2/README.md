@@ -3,7 +3,7 @@
 <img src="../../docs/images/sndbank2.png" width="538" height="358" alt="SndBank2 screen image">
 
 SndBank2 (`SndBank2`, SFX 532) is [SndBank](../sndbank/README.md) with a much
-bigger sound list: 127 sounds instead of 9. Put one SndBank2 anywhere in the
+bigger sound list: 127 sounds instead of 28. Put one SndBank2 anywhere in the
 same patch as MelodyBox and / or SongBox; it finds its notes by itself. On
 its own it is silent and passes the audio through. Use SndBank2 **or**
 SndBank in a patch, not both.
@@ -29,7 +29,7 @@ names on their knobs.
   versions. A later version can change what a sound code sounds like, so
   check the sounds of songs and melodies you keep after an update.
 - **Sound codes differ from SndBank.** The sound list is not the same as
-  SndBank's 9 sounds, so a song or melody saved with SndBank plays other
+  SndBank's 28 sounds, so a song or melody saved with SndBank plays other
   sounds with SndBank2 (and the other way round). Pick the sounds again
   after changing the bank.
 - **Volumes are saved coarsely.** SongBox and MelodyBox store each
@@ -65,7 +65,7 @@ follows GM only in part and has no fixed program numbers.
 | `sndbank2.c` | Audio function `Fx_SFX_SndBank2`: MIDI in, 8 shared voices, knob lock, the sound list |
 | `engine2.c`, `engine2.h` | The sound engine: wavetable voice with pitch envelope, FM / ring modulation, noise (SongBox's engine, extended) |
 | `order.py` | The 127 sounds: order, groups and 3-character names |
-| `voices/` | Sound scripts (General-MIDI programs, own voices, synths, transients) |
+| `instruments/` | Sound scripts (General-MIDI programs, own voices, synths, transients) |
 | `gen.py` | Generates `sndbank2_instr.h` (sound tables) from the scripts |
 | `levels.json` | Level of each sound |
 | `build.py` | Builds `SndBank2.ZDL` (`--out` required until a release) |

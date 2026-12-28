@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-for _d in (HERE, HERE / "voices", HERE.parent / "songbox", HERE.parent / "songbox" / "instruments"):
+for _d in (HERE, HERE / "instruments", HERE.parent / "sndbank", HERE.parent / "sndbank" / "instruments"):
     if str(_d) not in sys.path:
         sys.path.insert(0, str(_d))
 from gm import DROP, GM  # noqa: E402

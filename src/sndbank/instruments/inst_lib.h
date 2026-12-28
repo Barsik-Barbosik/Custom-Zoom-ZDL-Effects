@@ -1,5 +1,5 @@
 /* Helper for the instrument engine (instruments/engine.c); mirror of
- * inst_lib.py's psin(). Included by songbox_instr.h. */
+ * inst_lib.py's psin(). Included by the effect. */
 
 /* sin(2 pi p), p in [0, 1): parabolic approximation (psin) */
 ZM_INLINE(ss_sin)

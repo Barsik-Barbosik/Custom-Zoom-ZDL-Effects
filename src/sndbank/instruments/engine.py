@@ -1,4 +1,4 @@
-"""The one SongBox instrument engine: a wavetable voice driven by a record
+"""The wavetable instrument engine: a wavetable voice driven by a record
 (instruments/<id>.py: ROLE, LEVEL, LOW, HIGH, REC). Mirror of engine.c (keep
 in sync, line by line where it can be).
 
@@ -32,6 +32,10 @@ REC fields are in signal units: g0, g1 per unit of LOW's sum, r2 / q2 / b2 /
 b3 per unit of HIGH's sum relative to LOW's; record() folds the table
 scales in.
 
+C only (SndBank): a note on a voice that still rings ramps from its old
+levels (they are worked out before the new note's lp2 / bp / menv) and keeps
+ip2 (reset only below env 0.001); render() steps there. A fresh voice is the same.
+
 Model-only extensions (EXTRA; not in the C record yet, so the generated
 headers and every existing instrument are unchanged; all default to off):
   pe      pitch envelope: both phase steps x (1 + pe bp); bp decays by bdec
@@ -61,7 +65,7 @@ headers and every existing instrument are unchanged; all default to off):
           decay, between LOW's sustain and HIGH's fast decay)
   ksf     register split in Hz (0 = none): notes from ksf on play the tab's
           LOW2 / HIGH2 / MID2 tables (fewer, softer partials up there)
-  tr, tg, tw   a transient one-shot (src/sndbank2/voices/transients.py id, gain,
+  tr, tg, tw   a transient one-shot (src/sndbank2/instruments/transients.py id, gain,
           rate in table samples per sample): x += tg vsl one-shot[tp]
 """
 
@@ -173,7 +177,7 @@ class Instrument:
             self.high2 = scaled_terms(getattr(tab, "HIGH2", []), TSC_PEAK)[0]
             self.mid2 = scaled_terms(getattr(tab, "MID2", []), TSC_PEAK)[0]
         self.tlib = None
-        if rec["tr"]:                   # SndBank2 only: its voices/ is on the path then
+        if rec["tr"]:                   # SndBank2 only: its instruments/ is on the path then
             from transients import LIB as TRANS
             self.tlib = TRANS[int(rec["tr"])][1]
         if not own:

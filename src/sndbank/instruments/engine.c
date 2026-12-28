@@ -1,6 +1,6 @@
-/* The one SongBox instrument engine: a wavetable voice driven by a record
+/* The wavetable instrument engine: a wavetable voice driven by a record
  * (SsInst, from instruments/<id>.py via sets.py). Mirror: engine.py (the
- * sample formula is in its docstring). Included by songbox.c after
+ * sample formula is in its docstring). Included by sndbank.c after
  * SsConst (SsInst: engine.h); needs SsVoice and inst_lib.h.
  *
  * ss_wt_build (out of line, .text): rows of every table from the term
@@ -28,15 +28,16 @@ static float ss_wt_term(uint32_t i, uint32_t w)
     return (float)((int)w >> 16) * ss_sin1((float)(int)ph * (1.0f / (float)SS_WT_N));
 }
 
-/* rows i .. i + n - 1 of every table (t: the tables one after the other;
- * c: SongBox's tables); at row 0 also the records rec[] from the pool and
- * their block steps bk[] */
+/* rows i .. i + n - 1 of the tables k0 .. k1 - 1 (t: the tables one after
+ * the other; c: the effect's tables); with rec (and i 0) also the records rec[]
+ * from the pool and their block steps bk[] */
 SS_COLD(ss_wt_build)
-static void ss_wt_build(const SsConst *c, uint32_t *t, uint32_t i, uint32_t n, uint32_t *rec, SsBlk *bk)
+static void ss_wt_build(const SsConst *c, uint32_t *t, uint32_t i, uint32_t n, uint32_t *rec, SsBlk *bk,
+                        uint32_t k0, uint32_t k1)
 {
     uint32_t k, e, m, j;
     float a, b;
-    if (i == 0u) {                      /* each record: the default, its mask's words from p */
+    if (i == 0u && rec) {               /* each record: the default, its mask's words from p */
         const SsInst *r = (const SsInst *)rec;
         const uint8_t *p = c->inst_idx + SS_INST_WORDS;
         #pragma UNROLL(1)
@@ -73,10 +74,10 @@ static void ss_wt_build(const SsConst *c, uint32_t *t, uint32_t i, uint32_t n, u
         }
     }
     for (; n; --n, ++i) {               /* the halves in turn: low (a), high (b) */
-        e = 0u;
+        e = k0 ? c->wt_end[2u * k0 - 1u] : 0u;
         a = 0.0f;
         #pragma UNROLL(1)
-        for (k = 0u; k < 2u * SS_NTAB; ++k) {
+        for (k = 2u * k0; k < 2u * k1; ++k) {
             b = 0.0f;
             for (; e < c->wt_end[k]; ++e) b += ss_wt_term(i, c->wt_terms[e]);
             if (k & 1u)
@@ -92,7 +93,9 @@ static void ss_wt_build(const SsConst *c, uint32_t *t, uint32_t i, uint32_t n, u
 SS_COLD(ss_lfo)
 static float ss_lfo(uint32_t u, const SsInst *r)
 {
-    return (r->t0 + r->ts * ss_sin1((float)(int)(u >> 8) * (1.0f / 16777216.0f))
+    float s = 0.0f;
+    if (r->ts != 0.0f) s = r->ts * ss_sin1((float)(int)(u >> 8) * (1.0f / 16777216.0f));
+    return (r->t0 + s
             + r->tt * (float)_abs((int)(u >> 1) - 0x40000000) * (1.0f / 1073741824.0f)) * r->post;
 }
 
@@ -112,21 +115,21 @@ static inline void ss_run(SsVoice *v, const SsInst *restrict r, const SsBlk *res
     float k, tf, f, f2, oa, ob, ca, cb, x, c, y, a0, a1, a2, e0, e1, e2;
     float e = r->e, la = r->la, dc = r->dc;
     SS_VCOPY(w, *v);
+    a0 = w.env * (r->g0 + r->g1 * w.menv);             /* the read levels now (before a new note: a */
+    a1 = a0 * (r->r2 + r->q2 * w.menv + r->b2 * w.bp); /* ringing voice ramps to its levels, no step) */
+    a2 = a0 * r->b3 * w.bp;
     if (w.trig) {
         w.trig = 0u;
         w.lp2 = 1.0f;
         w.bp = r->bp0;
         w.menv = w.menv * r->mk + r->m0;
-        w.ip2 = w.ip2 * r->r0 + w.ip * r->m2;
+        if (w.env < 0.001f) w.ip2 = w.ip2 * r->r0 + w.ip * r->m2;   /* ringing: its phase goes on */
     }
     w.p3 = ss_lfo(w.ip3, r) * g;
     tf = (float)_abs((int)(w.ip3 >> 1) - 0x40000000);  /* triangle 0..2^30 */
     w.ip3 += r->rot * SS_BLK;
     d1 = (uint32_t)(int)(w.inc * (r->pa + r->pb * tf));
     d2 = (uint32_t)(int)(w.inc * (r->pc + r->pb * tf));
-    a0 = w.env * (r->g0 + r->g1 * w.menv);             /* the read levels now */
-    a1 = a0 * (r->r2 + r->q2 * w.menv + r->b2 * w.bp);
-    a2 = a0 * r->b3 * w.bp;
     k = (float)(int)(w.gate > 0.0f);
     w.env = w.env * (bk->rel8 + k * (bk->at8 - bk->rel8)) + k * bk->se * w.lp2;
     w.lp2 *= bk->dec8;

@@ -14,9 +14,7 @@
   python -B build.py --cost C --out P      # test build: declared DSP cost C (heavy patch tests)
   python -B build.py --tests        # only regenerate songbox_tests.h (no TI)
 
-Before compiling it regenerates songbox_sound.h (proto.py), songbox_instr.h
-(sets.py + instruments/: the instrument engine's tables, used by SndBank
-since SongBox's own engines went there), songbox_drums.h (DrumBox's
+Before compiling it regenerates songbox_sound.h (sound.py), songbox_drums.h (DrumBox's
 patterns) and songbox_tests.h (packer test vectors from packer/songpack.py;
 songbox.c doesn't include it). Sounds: a SndBank after SongBox (src/sndbank/)
 plays its notes; saving songs needs storage after it (SndBank or Floppy).
@@ -38,7 +36,7 @@ sys.path.insert(0, str(HERE / "patterns"))          # song_patterns.py, patterns
 sys.path.insert(0, str(ZMENU))                      # zmenu_gen (field widths)
 
 from screen_image import Canvas  # noqa: E402
-from zdl_build import compile_c, encode_rle, link_common  # noqa: E402
+from zdl_build import compile_c, c_init, encode_rle, link_common  # noqa: E402
 import songpack as sp  # noqa: E402
 import songseq as ref  # noqa: E402
 from zmenu_gen import FLOPPY_MAXES  # noqa: E402
@@ -50,17 +48,15 @@ FXID = 521                                              # SFX + 521 (PigDrive is
 from song_patterns import DEFAULTS, DRUM_STYLES, PATTERNS  # noqa: E402  (patterns.json)
 if "--rhythms" in sys.argv:                              # test builds: only the first N rhythms
     _n = int(sys.argv[sys.argv.index("--rhythms") + 1])
-    del PATTERNS[_n:]                                   # in place: proto.py shares the list
+    del PATTERNS[_n:]                                   # in place: sound.py shares the list
     assert PATTERNS and max(DEFAULTS.values()) <= _n, "--rhythms: a default rhythm cut"
-import proto  # noqa: E402  (patterns + note increments)
-import sets  # noqa: E402  (instrument sets, instruments/)
+import sound  # noqa: E402  (patterns + note increments)
 
-NSND = 25                       # Bass / Keys: sounds of a 4 B sound list (songbox.c SS_NSND)
 # Bass / Keys value (9 bits): code 0 None, 1.. the list's sounds; up to 63 sounds: code 6 bits | volume << 6
 # (3 bits, 8 steps), more: code 7 bits | volume << 7 (2 bits). The default keeps bit 6 clear and bit 8 set: the
 # same sound in both splits, volume step 4 (63 %) or 5 (75 %)
 SMAX = 100                      # the Rhythm knob's descriptor max (the run-time max follows the sound list)
-# defaults in SndBank's sound order (0 PB, 1 Tr, 2 OJ, 3 OR, 4 EP, 5 Mr, 6 Kl, 7 Sy, 8 Pk): PB, OJ
+# defaults: sound numbers of whichever bank is in the patch (SongBox reads the names from it): 0 and 2
 BASS_DEFAULT = (0 + 1) | 4 << 6
 KEYS_DEFAULT = (2 + 1) | 4 << 6
 
@@ -117,7 +113,7 @@ def swing_codes() -> list:
 
 def bar2_codes() -> tuple:
     """Per pattern: its bar2 fill as a code 0 (none) / 1..15 into
-    ss_bar2[] (stored in the bass offset's bits 12-15, proto.c_header),
+    ss_bar2[] (stored in the bass offset's bits 12-15, sound.c_header),
     and ss_bar2[] = 0 + the distinct bar2 fills (DrumBox knob values)."""
     pt = drumbox_patterns()
     fills = [0]
@@ -135,7 +131,7 @@ def bar2_codes() -> tuple:
 def beat_codes() -> tuple:
     """Per pattern: its DrumBox beat as a code 0..15 into ss_bdelta[] (beat
     = pattern + ss_bdelta[code]; stored in the keys offset's bits 12-13 and
-    the name word's bits 30-31, proto.c_header), and ss_bdelta[]."""
+    the name word's bits 30-31, sound.c_header), and ss_bdelta[]."""
     pt = drumbox_patterns()
     deltas, codes = [], []
     for p, pat in enumerate(PATTERNS):
@@ -172,7 +168,7 @@ def write_drums(out_h: Path) -> None:
          "/* per style: DrumBox middle FillA, end FillA (knob values); BeatA = style +",
          " * ss_bdelta[beat code] (ss_beat); the bar2 fill:",
          " * ss_bar2[ss_pat[4 * p + 2] >> 12] */"]
-    L += sets.c_init("SS_DB_STYLE_INIT", "ss_db_style[SS_NPAT * 2u]",
+    L += c_init("SS_DB_STYLE_INIT", "ss_db_style[SS_NPAT * 2u]",
                 [f"{m}u, {e}u,    /* {name}: {bn} = {b}, {mn}, {en}, {b2n} */"
                  for name, b, m, e, b2, bn, mn, en, b2n in rows])
     deltas = beat_codes()[1]
@@ -305,8 +301,7 @@ def main() -> None:
     from linker import LinkerConfig, link, params_from_manifest  # noqa: E402
 
     write_tests(HERE / "songbox_tests.h")
-    proto.c_header(HERE / "songbox_sound.h", swing_codes(), bar2_codes()[0], beat_codes()[0])   # patterns, note increments
-    sets.c_header(HERE / "songbox_instr.h")              # all instruments, the parts of Chords / Bass
+    sound.c_header(HERE / "songbox_sound.h", swing_codes(), bar2_codes()[0], beat_codes()[0])   # patterns, note increments
     write_drums(HERE / "songbox_drums.h")                # DrumBox control
     obj = HERE / "songbox.obj"
     defines = ["SS_PROBE=1"] if "--probe" in sys.argv else []   # never for dist/: needs --out

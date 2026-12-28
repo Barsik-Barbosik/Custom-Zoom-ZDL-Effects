@@ -1,4 +1,4 @@
-"""Render the atom library (voices/atoms.py) for listening.
+"""Render the atom library (instruments/atoms.py) for listening.
 
     python -B atom_grid.py               every candidate
     python -B atom_grid.py named         the named emulations only
@@ -22,8 +22,8 @@ from multiprocessing import Pool
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-SONGBOX = HERE.parent / "songbox"                # instruments/: engine.py, inst_lib.py
-for _d in (HERE, HERE / "voices", SONGBOX, SONGBOX / "instruments"):
+SNDBANK = HERE.parent / "sndbank"                # instruments/: engine.py, inst_lib.py
+for _d in (HERE, HERE / "instruments", SNDBANK, SNDBANK / "instruments"):
     if str(_d) not in sys.path:
         sys.path.insert(0, str(_d))
 from atoms import candidate, names  # noqa: E402

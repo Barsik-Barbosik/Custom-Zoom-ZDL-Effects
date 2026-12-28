@@ -1,6 +1,6 @@
 """SongBox rhythm patterns: patterns.json is the source (made for an editor).
 
-This module reads and checks patterns.json; proto.py and build.py use
+This module reads and checks patterns.json; sound.py and build.py use
 PATTERNS, DRUM_STYLES and DEFAULTS from here.
 
 patterns.json:

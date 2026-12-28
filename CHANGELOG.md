@@ -8,6 +8,45 @@
 - One Active Sensing byte (FE) about every 30 seconds while nothing else is sent: the pedal kept answering System Exclusive requests for 200 seconds without a keepalive program in one test (should help, tested only briefly).
 - `--probe` build: test counters laid out per knob (see the effect's README). Tested on the B1Xon 1.30 with a phone; untested on other pedals or hosts.
 
+## release-2026-12-28: SndBank 1.11.0
+
+SndBank only (the other effects of the earlier releases are unchanged).
+ZDL header: SndBank `1.11`, effect id SFX 531 as before.
+
+| File | Size | Flash blocks | DSP cost | sha256 |
+|---|---|---|---|---|
+| `SndBank.ZDL` | 21,059 B | 6 | 24 | `fdb4bf456fe513cbda557262262596a707f1339f8d43587f7445df5f56d6e80f` |
+
+Tested on the B1Xon 1.30; untested on the MS pedals. Use it with SongBox
+1.19.0 and MelodyBox 1.12.0 or newer.
+
+**The sound numbers changed: pick the sounds of your saved songs and melodies
+again**, then save the patch. A new song in SongBox starts with organs for
+both parts (BASS: JzO, KEYS: VxO) until you choose others.
+
+### SndBank 1.11.0
+
+- **28 sounds (were 9)** with 3-character names, grouped by kind:
+  - organs: JzO, ThO (theatre), VxO (60s combo), RkO, WhO (low drawbar and a
+    whistle on top)
+  - electric pianos: Wur, Tin
+  - clavinets and harpsichord: Clv (round), Cl2 (bright), Hps
+  - guitars and harp: Gtr (steel-string), ClG (clean electric), NyG (nylon),
+    OvD (overdriven), Hrp
+  - basses: FgB (finger), WmB (warm), RdB (round, long), Tri, SyB (synth)
+  - mallets: Mar, Kal
+  - synths: Syn, SqL, Chp, Fth, Acd, Plk
+- The old sounds have new names: PB is FgB, Tr is Tri, OJ is JzO, OR is RkO,
+  EP is Wur, Mr is Mar, Kl is Kal, Sy is Syn, Pk is Plk.
+- **New string engine** (a plucked-string model) for the guitars, clavinets,
+  harpsichord and harp.
+- **Volumes matched:** the sounds are about equally loud at the same setting.
+  The pluck, marimba, kalimba and synth are clearly louder than before.
+- **Repeated notes and chords keep their voices** instead of taking new ones
+  while the old ones still ring: fewer voices at once, and a ringing string is
+  not cut off. This and faster code lower the DSP load, which should help
+  against crackles in heavy patches (measured in an emulator only).
+
 ## release-2026-12-17: ZoomTris 1.12.0
 
 ZoomTris only (the other effects of the earlier releases are unchanged).

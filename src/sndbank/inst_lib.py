@@ -1,7 +1,7 @@
-"""Shared helpers for the SongBox instruments (instruments/*.py) and proto.py.
+"""Shared helpers for SndBank's instruments (instruments/*.py) and the preview scripts.
 
 DSP-legal per sample: multiply / add, parabolic sine, no division or libm
-(coef() / lp_coef() run once, as the C constants in songbox_instr.h).
+(coef() / lp_coef() run once, as the C constants in sndbank_instr.h).
 """
 
 from __future__ import annotations
@@ -54,7 +54,7 @@ def lp_coef(hz: float) -> float:
 
 
 class Voice:
-    """One voice (songbox.c SsVoice): phase increment f per sample, gate in
+    """One voice (sndbank.c SsVoice): phase increment f per sample, gate in
     samples (counts down), state the instruments share."""
 
     def __init__(self):
