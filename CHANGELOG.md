@@ -1,5 +1,29 @@
 # Changelog
 
+## release-2026-12-30: ZoomCraft 0.10 (beta)
+
+ZoomCraft only (the other effects of the earlier releases are unchanged). ZDL
+header `0.10`, effect id SFX 541 as before.
+
+| File | Size | Flash blocks | DSP cost | sha256 |
+|---|---|---|---|---|
+| `ZoomCrft.ZDL` | 28,967 B | 8 | 20 | `abf2a609b1c81b532e803e40a47e5a1449af6a52b3770854300d9309c8e674cd` |
+
+**Still a beta** for the G1on family (G1on, G1Xon, B1on, B1Xon); tested on a B1Xon
+1.30 so far.
+
+### ZoomCraft 0.10
+
+- **Any button starts the game** (was ENTER only).
+- **New title screen:** "PRESS ANY KEY" blinks, and the logo sits lower, clear of
+  the pedal's "EDITED" sign.
+- **MS pedals (experimental):** the game now has controls there: arrows walk,
+  knob 1 pressed and held + arrows turn the view, knob 2 push digs, knob 3 push
+  places a block, and the footswitch turns the effect off as usual. All of these
+  worked in an emulator with the stock firmware of the MS-70CDR (2.10), MS-50G (3.10)
+  and MS-60B (2.10), without audio dropouts, in runs of a few seconds. Never tried on
+  a real MS pedal.
+
 ## release-2026-12-29 (second): ZoomCraft 0.05 (beta)
 
 ZoomCraft only, its first release (the other effects of the earlier releases are

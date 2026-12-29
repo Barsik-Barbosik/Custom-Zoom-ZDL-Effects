@@ -14,7 +14,7 @@ Custom effects (ZDL) for Zoom pedals of the MultiStomp / G1on / B1on family.
 | [SndBank](src/sndbank/README.md) | <a href="src/sndbank/README.md"><img src="src/sndbank/screen.png" width="192" height="128" alt="SndBank on the pedal's screen"></a> | SFX | Main sound source for MelodyBox and SongBox: fewer sounds than SndBank2, but they sound better. 34 sounds (organs, electric pianos, clavinets, guitars, harp, basses, mallets, synths), 8 shared voices, notes arrive over the MIDI bus; silent on its own. Also holds song and melody data, like a Floppy                                                                                                                                                                                                                     | —                                                                                                                                                                                                                                    | [Releases](../../releases) |
 | [SndBank2](src/sndbank2/README.md) | <a href="src/sndbank2/README.md"><img src="src/sndbank2/screen.png" width="192" height="128" alt="SndBank2 on the pedal's screen"></a> | SFX | Sound source with more sounds (127), but SndBank sounds better: many sounds here (basses especially) still do not sound good and may be improved or replaced in later versions. 8 shared voices, notes arrive over the MIDI bus; silent on its own. Also holds song and melody data, like a Floppy. Use it instead of SndBank, not together                                                                                                                                                                                    | — | [Releases](../../releases) |
 | [ZoomTris](src/zoomtris/README.md) | <a href="src/zoomtris/README.md"><img src="src/zoomtris/screen.png" width="192" height="128" alt="ZoomTris on the pedal's screen"></a> | SFX | Falling-block game on the pedal's screen, played with the guitar: four notes (or the pedal's arrow buttons) move and turn the pieces; chiptune tune, bass and drums                                                                                                                                                                                                                                                                                                                                                            | — | [Releases](../../releases) |
-| [ZoomCraft](src/zoomcraft/README.md) | <a href="src/zoomcraft/README.md"><img src="src/zoomcraft/screen.png" width="192" height="128" alt="ZoomCraft on the pedal's screen"></a> | SFX | **Beta, not final.** 3D block world on the pedal's screen, played with the pedal's own buttons: walk, dig blocks and build; hills, caves, lakes and trees, a new world each time or one of 99 fixed ones. **Works on the G1on family only**, don't install it on an MS pedal                                                                                                                                                                                                                                                   | — | [Releases](../../releases) |
+| [ZoomCraft](src/zoomcraft/README.md) | <a href="src/zoomcraft/README.md"><img src="src/zoomcraft/screen.png" width="192" height="128" alt="ZoomCraft on the pedal's screen"></a> | SFX | **Beta, not final.** 3D block world on the pedal's screen, played with the pedal's own buttons: walk, dig blocks and build; hills, caves, lakes and trees, a new world each time or one of 99 fixed ones. **Made for the G1on family**; experimental on MS pedals (works in an emulator, never tried on a real one)                                                                                                                                                                                                                                                   | — | [Releases](../../releases) |
 
 How to combine SongBox, MelodyBox, DrumBox, SndBank and Floppy in one
 patch, with examples: [Using the effects together](docs/PATCH-CHAINS.md).
@@ -34,7 +34,10 @@ These pedals use the ZDL effect format (`.ZDL` files):
 | MeloBox + SndBank | Untested | Untested | Untested | **Works** | Untested | Untested | Untested |
 | MidiGate | Untested | Untested | Untested | **Works** | Untested (from 1.14) | Untested (from 1.14) | Untested (from 1.14) |
 | ZoomTris | Untested | Untested | Untested | **Works** | Untested | Untested | Untested |
-| ZoomCraft (beta) | Untested | Untested | Untested | **Works** | Not supported | Not supported | Not supported |
+| ZoomCraft (beta) | Untested | Untested | Untested | **Works** | Emulator only (from 0.10) | Emulator only (from 0.10) | Emulator only (from 0.10) |
+
+Emulator only: works in an [emulator](https://github.com/Senty3kat/zoom-ms-emulator) with
+that pedal's stock firmware, never tried on a real pedal.
 
 Not supported: the newer pedals that use `.ZD2` effects instead of ZDL
 (MS-50G+, MS-60B+, MS-70CDR+, G1Four / G1XFour, B1Four / B1XFour,
@@ -144,6 +147,9 @@ These effects stand on the work of these projects:
   pipeline for custom effects on the MS Plus pedals.
 - [Ziddle](https://berbasoft.com/ziddle/): an emulator that runs ZDL and ZD2
   effects, with readers for Zoom's file formats and firmware images.
+- [Senty3kat/zoom-ms-emulator](https://github.com/Senty3kat/zoom-ms-emulator):
+  an emulator of the MS pedals (DSP, screen, buttons, audio, USB) that runs
+  Zoom's own firmware; used here to test effects without an MS pedal.
 
 ## Licence
 

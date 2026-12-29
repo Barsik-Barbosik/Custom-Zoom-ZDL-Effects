@@ -46,6 +46,12 @@
  *                                            table words, every change of the wanted set writes
  *   k.held / gp_keys_take(&k, &pressed, &released)
  *
+ * GPK_MSKN 1 (needs GPK_MS and GPK_CODE): the knob pushes of the MS pedals as
+ * GPK_HOME (knob 1), GPK_MENU (knob 2) and GPK_RHYTHM (knob 3), taken from the
+ * OS like the arrows, and k.foot = the footswitch is down (only read: the OS
+ * still acts on it, once the effect stops redrawing). Knob 1 needs a code
+ * patch (the event number the UI loop compares with). Emulator only.
+ *
  * GPK_CODE: 1 (default) also offers MENU, RHYTHM+LOOPER, HOME and ENTER on the
  * G1on (code patch + cache flush); a game that needs only the arrows defines
  * GPK_CODE 0 before gamepad.h and saves about 400 bytes.
@@ -74,6 +80,12 @@
 #endif
 #ifndef GPK_MS
 #define GPK_MS      0
+#endif
+#ifndef GPK_MSKN
+#define GPK_MSKN    0
+#endif
+#if GPK_MSKN && !(GPK_MS && GPK_CODE)
+#error "GPK_MSKN needs GPK_MS 1 and GPK_CODE 1"
 #endif
 
 #define GPK_L1DWB   0x01845040u
@@ -111,6 +123,22 @@ static const GpkOs GPK_OS[GPK_NOS] = {
       { 0xCFACu, 0xCF84u, 0xCF58u, 0xCF30u,
         0xCF0Cu, 0xCEE8u, 0xCF0Cu, 0xCEE8u } },
 };
+#if GPK_MSKN
+/* Knob pushes and footswitch of the MS pedals, by zm_fw_ok() - 1 (the G1on row
+ * is unused). kst: stock low halves of the 3 table words before the arrows' (event
+ * 65 knob 2 release, 66 / 67 knob 3 press / release; 64, knob 2 press, is
+ * ignored by the loop itself). cmp: the loop's "MVK 34,B0" (knob 1 press), foot:
+ * the 1 ms scan's word (active low, bit 0 footswitch, bit 1 knob 1). */
+typedef struct { uint32_t cmp, foot; uint16_t kst[3], pad; } GpkKn;
+static const GpkKn GPK_KN[GPK_NOS] = {
+    { 0xC00ACE70u, 0xC009DF7Cu, { 0xD158u, 0xD134u, 0xD110u }, 0u },
+    { 0u, 0u, { 0u, 0u, 0u }, 0u },
+    { 0xC00ACF94u, 0xC009DF7Cu, { 0xD278u, 0xD254u, 0xD230u }, 0u },
+    { 0xC009CD34u, 0xC008DE64u, { 0xD020u, 0xCFF8u, 0xCFD4u }, 0u },
+};
+#define GPK_CMP_STOCK 0x4033u           /* MVK.S2 34,B0 */
+#define GPK_CMP_TAKEN 0xE033u           /* MVK.S2 39,B0: an event nobody posts */
+#endif
 #define GPK_O_TAB(o)     ((o)->tab)
 #define GPK_O_SWALLOW(o) ((o)->swallow)
 #define GPK_O_MASK(o)    ((o)->mask)
@@ -137,6 +165,9 @@ typedef struct {
     uint32_t pressed, released;         /* changes since the last gp_keys_take */
     uint32_t tried;                     /* wanted set the last write was for, +1 (0 = never) */
     uint32_t ok;                        /* 1 once the table words were found stock */
+#if GPK_MSKN
+    uint32_t foot;                      /* MS pedals: the footswitch is down */
+#endif
 } GpKeys;
 
 #if GPK_CODE
@@ -181,6 +212,24 @@ static uint32_t gp_keys_write(const GpkOs *o, uint32_t take)
         }
     }
 #endif
+#if GPK_MSKN
+    if (!GPK_O_CODE(o)) {               /* MS pedals: knob pushes */
+        const GpkKn *n = &GPK_KN[o - GPK_OS];
+        volatile uint16_t *c = (volatile uint16_t *)(uintptr_t)n->cmp;
+        uint16_t cw = (take & GPK_HOME) ? GPK_CMP_TAKEN : GPK_CMP_STOCK, cc = *c;
+        _Pragma("UNROLL(1)")
+        for (i = 0u; i < 3u; i++) {
+            volatile uint32_t *w = (volatile uint32_t *)(uintptr_t)(GPK_O_TAB(o) - 12u + 4u * i);
+            uint32_t stock = (GPK_O_SWALLOW(o) & 0xFFFF0000u) | n->kst[i];
+            uint32_t want = (take & (i ? GPK_RHYTHM : GPK_MENU)) ? GPK_O_SWALLOW(o) : stock;
+            uint32_t cur = *w;
+            if (cur != stock && cur != GPK_O_SWALLOW(o)) chg |= 2u;
+            else if (cur != want) *w = want;
+        }
+        if (cc != GPK_CMP_STOCK && cc != GPK_CMP_TAKEN) chg |= 2u;
+        else if (cc != cw) { *c = cw; chg |= 1u; }
+    }
+#endif
     return chg;
 }
 
@@ -204,6 +253,9 @@ GP_INLINE(gp_keys_init)
 static inline void gp_keys_init(GpKeys *k)
 {
     k->held = k->prev = k->pressed = k->released = k->tried = k->ok = 0u;
+#if GPK_MSKN
+    k->foot = 0u;
+#endif
 }
 
 /* Every audio call. `fw` = zm_fw_ok() (ignored with GPK_MS 0), `want` = buttons
@@ -239,6 +291,13 @@ static void gp_keys_run(GpKeys *k, uint32_t fw, uint32_t want, int shown)
     now <<= 4;                          /* -> GPK_DOWN.. */
 #if GPK_CODE
     if (GPK_O_CODE(o)) now |= m & 0x0Fu;
+#endif
+#if GPK_MSKN
+    if (!GPK_O_CODE(o)) {
+        uint32_t f = ~GPK_U32(GPK_KN[o - GPK_OS].foot);
+        now |= (m & 3u) | ((f & 2u) << 1);      /* knob 2 MENU, knob 3 RHYTHM, knob 1 HOME */
+        k->foot = f & 1u;
+    }
 #endif
     k->pressed |= now & ~k->prev;
     k->released |= k->prev & ~now;

@@ -32,6 +32,11 @@
  * block shows cracks while it is dug; the item in hand is named on the bottom
  * line, a light cross with a dark ring marks the middle.
  *
+ * MS pedals (emulator only so far): the arrows as above, knob 1 held = HOME,
+ * knob 2 push = MENU (dig), knob 3 push = RHYTHM (place), no jump button.
+ * A footswitch press stops the drawing for a second: the OS, starved by the
+ * constant redraws, then turns the effect off.
+ *
  * Knobs: 1 Item (the block to place), 2 Seed (Rnd, 1..99), 3 Level (sound
  * volume, Off, 1..10). While the effect is on, the guitar is muted (only the
  * game sounds); off = the guitar passes. Leave the screen (footswitch: another
@@ -49,7 +54,8 @@
 #define ZM_FLOPPY_FXID 530u             /* zmenu needs it; no Floppy used */
 #include "zmenu.h"
 #define GP_NBIND       1u               /* (gp_map.h needs it; no bindings used) */
-#define GPK_MS         0                /* G1on family only */
+#define GPK_MS         1                /* the arrows on the MS pedals too, */
+#define GPK_MSKN       1                /* .. their knob pushes as HOME / MENU / RHYTHM, the footswitch read */
 #include "gamepad.h"
 
 extern unsigned int _Fx_SFX_ZoomCrft_Info[];
@@ -66,8 +72,8 @@ extern unsigned int _Fx_SFX_ZoomCrft_Pic[];
 #if BK_PAL
 #define BK_MAGIC    0x424B4144u
 #else
-#define BK_MAGIC    0x424B4139u
-#endif         /* "BKA9"; new value on any state layout change */
+#define BK_MAGIC    0x424B4142u
+#endif         /* "BKAB"; new value on any state layout change */
 #ifndef BK_FXID
 #define BK_FXID     541u
 #endif
@@ -110,6 +116,12 @@ extern unsigned int _Fx_SFX_ZoomCrft_Pic[];
 #define BK_RAYS     8u                  /* rays per audio call */
 #define BK_PACK     8u                  /* screen columns dithered per call */
 #define BK_GAP      110u                /* calls between posted frames: ~50 a second (the library's GP_GAP is 184) */
+#define BK_PAUSE    5512u               /* calls without a new frame after a footswitch press (~1 s) */
+#define BK_TITLE    1100u               /* calls between title redraws (a still picture: ~5 a second leave the MS OS time) */
+#define BK_TSHOW    10u                 /* the title text and its box blink: shown for 10 redraws (~2 s) .. */
+#define BK_TPERIOD  15u                 /* .. of 15 (~1 s off) */
+#define BK_TBOX_L   21u                 /* the title's text box with its margin: columns, byte rows 5 and 6 */
+#define BK_TBOX_R   105u
 #ifndef BK_MOVEMODE
 #define BK_MOVEMODE 3                   /* how a moving view is drawn (see bk_frame); 3 = 2 x 1 fill */
 #endif
@@ -149,6 +161,8 @@ typedef struct {
     uint32_t press;                     /* buttons (GPK_*) pressed since the last game tick */
     uint32_t step, topos, tdpos;        /* title screen: drawing step, cover decoder (frame byte, RLE byte) */
     uint32_t mode;
+    uint32_t twait, tblink;             /* title screen: calls until it is drawn again, redraws in the blink period */
+    uint32_t pause;                     /* calls the screen still rests after a footswitch press (MS pedals) */
     uint32_t seed, gen, sk;             /* world seed, generation step, Seed knob as last seen (+1) */
     uint32_t calls;                     /* calls since the last tick (shown, on) */
     uint32_t rs, ri;                    /* render stage (0 tick, 1 rays), ray */
@@ -989,7 +1003,7 @@ static void bk_tick(BkState *st)
 #if BK_PAL
         if (st->gen >= BK_GEN_END) st->mode = BK_PLAY;      /* the bar screen needs no ENTER */
 #else
-        if ((press & (GPK_ENTER | GPK_RHYTHM)) && st->gen >= BK_GEN_END) st->mode = BK_PLAY;
+        if (press && st->gen >= BK_GEN_END) st->mode = BK_PLAY;     /* any button starts */
 #endif
         return;
     }
@@ -1211,7 +1225,16 @@ static uint32_t bk_draw_title(BkState *st)
     if (st->step == 0u) return 0u;
     if (st->gen < BK_GEN_END) {
         _Pragma("UNROLL(1)")
-        for (n = 0u; n < BK_WAIT_N; n++) f[BK_WAIT_AT + n] = bk_wait[n];
+        for (n = 0u; n < BK_WAIT_N; n++) {
+            f[BK_WAIT_AT + n] = bk_wait[n];
+            f[BK_WAIT_AT + 128u + n] = bk_wait[BK_WAIT_N + n];
+        }
+    } else if (st->tblink >= BK_TSHOW) {     /* hidden half of the blink: the box is covered with the star pattern (period 16) of the left edge */
+        _Pragma("UNROLL(1)")
+        for (n = BK_TBOX_L; n <= BK_TBOX_R; n++) {
+            f[640u + n] = f[640u + (n & 15u)];
+            f[768u + n] = f[768u + (n & 15u)];
+        }
     }
     return 1u;
 }
@@ -1315,10 +1338,12 @@ void Fx_SFX_ZoomCrft(unsigned int *ctx)
     gp_scr_service(&st->scr, t, info, shown);
     if (st->scr.since < st->psince && BK_GAP < GP_GAP) st->scr.since = GP_GAP - BK_GAP;   /* a frame was just posted: the next one sooner */
     st->psince = st->scr.since;
-    if (fw == ZM_FW_G1ON) {             /* the pedal's buttons: taken while the game is on and shown */
-        gp_keys_run(&st->keys, fw, GPK_ARROWS | GPK_MENU | GPK_RHYTHM | GPK_HOME | GPK_ENTER, shown && params[0] >= 0.5f);
+    if (fw) {                           /* the pedal's buttons (MS pedals: arrows and knob pushes): taken while the game is on and shown */
+        int kon = shown && params[0] >= 0.5f;
+        gp_keys_run(&st->keys, fw, GPK_ARROWS | GPK_MENU | GPK_RHYTHM | GPK_HOME | GPK_ENTER, kon);
         gp_keys_take(&st->keys, &kp, &kr);
-        st->press |= kp;
+        st->press = kon ? st->press | kp : 0u;      /* the press that brought the game on screen must not start it */
+        if (kon && st->keys.foot) st->pause = BK_PAUSE;     /* MS: constant redraws keep the OS from turning the effect off */
     }
     if (params[0] < 0.5f) return;       /* off */
 
@@ -1336,7 +1361,7 @@ void Fx_SFX_ZoomCrft(unsigned int *ctx)
         st->shc = 0u;
         st->seed = k ? (bk_hash(k, 99u, 0x2545F491u) | 1u) : (now | 1u);
     }
-    if (st->gen < BK_GEN_END) { bk_gen(st, st->gen); st->gen++; }   /* the world, a step a call */
+    if (st->gen < BK_GEN_END) { bk_gen(st, st->gen); if (++st->gen == BK_GEN_END) st->twait = st->tblink = 0u; }   /* the world, a step a call */
     else bk_shstep(st);                 /* shadow columns around a dug / placed block */
 
     sound = zm_knob(params[5u + BK_K_SOUND], BK_SOUND_MAX);
@@ -1369,19 +1394,24 @@ void Fx_SFX_ZoomCrft(unsigned int *ctx)
     st->sgain = (float)(sound * sound) * 0.00175f;
 
     if (!shown) return;
+    if (st->pause) { st->pause--; return; }
     st->calls++;
     if (st->mode == BK_READY) {
         st->rs = 0u;                    /* the 3D view waits */
         st->rdy = 0u;
         st->dc = 0u;
         if (st->scr.phase != GP_IDLE) return;
-        if (st->step == 0u) bk_tick(st);
+        if (st->step == 0u) {
+            bk_tick(st);
+            if (st->twait) { st->twait--; return; }
+        }
         done = bk_draw_title(st);
-        if (done) { bk_submit(st); st->step = 0u; }
+        if (done) { bk_submit(st); st->step = 0u; st->twait = BK_TITLE; if (++st->tblink >= BK_TPERIOD) st->tblink = 0u; }
         else st->step++;
         return;
     }
     st->step = 0u;
+    st->twait = 0u;
     if (st->scr.phase == GP_IDLE && st->rdy) {  /* the screen, up to ~50 times a second: the latest grey levels */
         if (st->dc < GP_W) {                    /* dithered with this frame's phase (a call each, instead of rays), */
             bk_dither(st, st->dc);

@@ -93,7 +93,7 @@ word 5) is pointed at it and a redraw is woken.
 - **Frame:** 128x64, 8 row blocks x 128 columns, bit 0 on top, set bit =
   dark.
 - **Firmware:** uses zmenu's table (`zm_fws`). Hardware-tested on the G1on
-  family; the MS-70CDR row works in an emulator, the other MS rows are untested.
+  family; the MS rows (MS-70CDR, MS-50G, MS-60B) work in an emulator, untested on real pedals.
 - **G1on family:** the picture shows on the logo page only.
   - On a knob page the OS calls the effect's knob-text callbacks. The effect
     counts those calls in its one global; calls seen lately mean a knob page
@@ -139,3 +139,8 @@ frames/s (rates between 5 and 30 were not tried). To slow it down raise `GP_GAP`
 **and** `GP_KP_GAP`: the counter stops at `GP_KP_GAP` (736), so with a larger
 `GP_GAP` alone no frame is ever shown. The B1Xon has no such problem. None of
 this was tried on a real MS pedal.
+
+An effect that must redraw all the time can still read the buttons itself
+(`gp_keys.h`, `GPK_MSKN 1`: arrows, knob pushes, footswitch) and stop drawing for
+about a second when `keys.foot` is set: the OS then turns the effect off as usual
+(ZoomCraft does this).

@@ -102,7 +102,7 @@ def build(out_zdl: Path, nop: bool = False, defines: tuple = ()) -> None:
         params=params_from_manifest(params),
         obj_path=obj,
         output_path=out_zdl,
-        fxid_version=b"0.05",
+        fxid_version=b"0.10",
         flags_byte=1,
         screen_image=make_bars_cover() if probe_bars else make_screen(),
         # no firmware knobs on the picture: own blank 1x1 knob graphic (11 frames)
