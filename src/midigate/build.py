@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build MIDIGATE.ZDL: USB MIDI <-> midibus gateway (SFX 529, G1on family).
+"""Build MIDIGATE.ZDL: USB MIDI <-> midibus gateway (SFX 529, G1on family; MS pedals untested).
 
   python -B build.py --out P            # release: ../../dist/MidiGate.ZDL
   python -B build.py --probe --out P    # + counters through Floppy's record row (qread.py)
@@ -63,7 +63,7 @@ def build(out_zdl: Path, probe: bool) -> None:
         params=params_from_manifest(params),
         obj_path=obj,
         output_path=out_zdl,
-        fxid_version=b"0.11",
+        fxid_version=b"1.14",
         flags_byte=1,
         screen_image=make_screen(),
         knob_positions=[(i + 2, x, y) for i, (x, y) in enumerate(KNOB_SLOTS)],

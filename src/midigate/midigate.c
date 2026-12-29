@@ -1,5 +1,6 @@
 /*
- * MidiGate -- USB MIDI <-> midibus gateway (G1on family: G1Xon 1.21 layout, B1Xon 1.30).
+ * MidiGate -- USB MIDI <-> midibus gateway. Firmware: G1on family (G1Xon 1.21 = B1Xon 1.30
+ * layout), MS-70CDR 2.10, MS-50G 3.10, MS-60B 2.10 (one table row each, mg_fws).
  *
  * USB IN -> bus: the OS's USB driver decodes every USB-MIDI packet (cable 0) into raw MIDI
  * bytes and a writer task copies them into a 4096-byte ring in OS RAM. MidiGate keeps its
@@ -12,8 +13,8 @@
  * queue of USB-MIDI packets. Up to 16 packets go out in one CPPI host descriptor, sent as
  * the OS sends: pop a free descriptor (queue 28), fill it, push it to queue 22 (bulk IN,
  * endpoint 4), then add the TX entry of endpoint 4 to the DMA scheduler (table word, then
- * control word, both built from the OS's endpoint records as its own rebuild 0xC007DF8C
- * does: the table register is not readable). Once queue 22 has been empty for a few calls
+ * control word, both built from the OS's endpoint records as its own rebuild (G1Xon
+ * 0xC007DF8C) does: the table register is not readable). Once queue 22 has been empty for a few calls
  * the idle words are written back, unless the OS rebuilt meanwhile. One descriptor in
  * flight at a time; a send is skipped (retried next call, never waited for) while the OS
  * sends itself or the scheduler is not at its idle value. No host configured (no receive
@@ -25,8 +26,8 @@
  * channels it played on, sent to USB. PC (Block / Pass): Block makes the OS ignore a
  * Program Change from USB (see mg_pcset); Pass, or the effect switched off, restores it.
  *
- * Runs only on the firmware it was read from: the fingerprint words of the OS code it
- * relies on are checked once per state set-up; on any other firmware it does nothing.
+ * Runs only on the firmwares it was read from: the words of the OS code it relies on are
+ * checked once per state set-up and pick the table row; on any other firmware it does nothing.
  * Never writes once its own slot record no longer holds MidiGate (the slot is being
  * replaced). Audio passes through untouched.
  *
@@ -48,18 +49,15 @@ MG_EXPAND_PRAGMA(CODE_SECTION(MG_AUDIO_FUNC, ".audio"))
 #define MG_REG(a) (*(volatile uint32_t *)(uintptr_t)(a))
 
 #define MG_ID         ((7u << 24) | 529u)   /* own slot record word +4 (gid 7, fxid 529) */
-#define MG_REC        0x1181B160u           /* G1on slot records, 44 B each */
-#define MG_MAGIC      0x4D474131u           /* "MGA1" */
+#define MG_MAGIC      0x4D474132u           /* "MGA2" */
 #define MG_BAD        0x4D474130u           /* unknown firmware: do nothing */
 #define MG_STATE      1024u                 /* state bytes below the midibus port */
 
-/* USB IN: the OS's receive ring */
-#define MG_RING       0xC0072490u
-#define MG_WR         0xC00DEA94u           /* write index (B14 + 148) */
+/* USB IN: the OS's receive ring (address: mg_fws) */
 #define MG_RMASK      4095u
 #define MG_PER_CALL   32u                   /* ring bytes per call (below the bus budget of 64) */
 
-/* USB OUT: CPPI queues, DMA scheduler, OS endpoint records */
+/* USB OUT: CPPI queues, DMA scheduler (the same on every known pedal) */
 #define MG_POP28      0x01E061CCu           /* free descriptor pool */
 #define MG_PUSH22     0x01E0616Cu           /* bulk IN endpoint 4 */
 #define MG_PEND0      0x01E04090u           /* queue pending bits 0..31 */
@@ -71,10 +69,9 @@ MG_EXPAND_PRAGMA(CODE_SECTION(MG_AUDIO_FUNC, ".audio"))
 #define MG_L2WWC      0x01844004u           /* block write-back: word count (0 = idle) */
 #define MG_POOL_BASE  0xC87D4000u           /* OS descriptor pool, 4096 x 32 B */
 #define MG_POOL_SIZE  0x00020000u
-#define MG_TXREC0     0xC0070F00u           /* TX record of channel 0; +4 second word; stride 680 */
-#define MG_RXREC0     0xC00719A0u
-#define MG_STRIDE     680u
-#define MG_TX3        (MG_TXREC0 + 3u * MG_STRIDE)    /* TX ch3 = endpoint 4 = q22 */
+#define MG_STRIDE     680u                  /* endpoint records (MgFw.tx), B per channel */
+#define MG_RXOFF      0xAA0u                /* RX record of channel 0 = TX record + this */
+#define MG_TX3        (f->tx + 3u * MG_STRIDE)        /* TX ch3 = endpoint 4 = q22 */
 #define MG_SETTLE     8u                    /* calls with q22 empty before the TX entry goes */
 #define MG_TIMEOUT    256u                  /* calls (~46 ms): give up waiting for q22 */
 #define MG_IDLE       165000u               /* calls (~30 s) without traffic: one Active Sensing byte */
@@ -101,50 +98,115 @@ typedef struct {
     uint32_t wait, lat;                 /* probe: calls with data waiting and nothing sent; gate bits latched at 1024 */
     uint32_t fail;                      /* reclaims in a row (host not reading): the second one drops the queue */
     uint32_t idle;                      /* calls with nothing to send (Active Sensing timer) */
-    uint32_t pad1[2];                   /* q at +448 */
+    uint32_t fw;                        /* index into mg_fws */
+    uint32_t pad1;                      /* q at +448 */
     uint32_t q[MG_NQ];
     uint32_t pk[2][MG_NPK];
     uint8_t  last[64];                  /* last program / bank MSB / volume / bank LSB (+1) per channel */
     uint32_t magic2;
 } MgState;
 
-/* The OS code MidiGate relies on (G1Xon 1.21 = B1Xon 1.30 layout): base fingerprint, the
- * scheduler rebuild, the MIDI task's receive loop, the ring writer, B14 and the USB-MIDI
- * packet decoder. */
-MG_EXPAND_PRAGMA(FUNC_ALWAYS_INLINE(mg_fw_ok))
-static inline uint32_t mg_fw_ok(void)
+/* One known OS. sig: address, word pairs of the OS code MidiGate relies on, in this order:
+ * Event_post, the OS version, the scheduler rebuild (endpoint records), the MIDI task's
+ * receive loop, the ring writer, B14 and the USB-MIDI packet decoder. pc..: see mg_pcset. */
+#define MG_NFW        4u
+#define MG_NSIG       24u
+typedef struct {
+    uint32_t rec;                       /* slot records, 44 B each */
+    uint32_t ring, wr;                  /* USB IN ring, its write index */
+    uint32_t tx;                        /* TX record of channel 0; +4 second word; stride MG_STRIDE */
+    uint32_t pc, stock, skip, nb[4];  /* Program Change branch: address, words; two neighbours */
+    uint32_t sig[MG_NSIG][2];
+} MgFw;
+static const MgFw mg_fws[MG_NFW] = {
+    /* G1on family (G1on / G1Xon 1.21, B1on / B1Xon 1.30). HW: B1Xon 1.30. */
+    { 0x1181B160u, 0xC0072490u, 0xC00DEA94u, 0xC0070F00u,
+      0xC0084744u, 0x40B8A120u, 0x40DCA120u, { 0xC0084728u, 0x20ECA120u, 0xC0084738u, 0x00009B1Eu }, {
+        { 0xC00B05C0u, 0x27773577u }, { 0xC00B05C4u, 0x85778677u }, { 0xC00B05C8u, 0xB64631F7u },
+        { 0xC00B05CCu, 0x02C53A2Bu }, { 0xC00B05D0u, 0x01C50628u },
+        { 0xC009B278u, 0x0200736Du }, { 0xC009B280u, 0x10089013u }, { 0xC008B318u, 0x02C65A28u },
+        { 0xC008B320u, 0x02104CA0u },
+        { 0xC007DF8Cu, 0x00C56C28u }, { 0xC007DF90u, 0x02078028u }, { 0xC007DF98u, 0x00E006E8u },
+        { 0xC007DFA0u, 0x026003E9u }, { 0xC007DFF0u, 0x00055028u },
+        { 0xC00846D0u, 0x05124828u }, { 0xC00846D4u, 0x056003E8u }, { 0xC00846ECu, 0x0000256Eu },
+        { 0xC00846F0u, 0x0200246Cu },
+        { 0xC00B3468u, 0x05124828u }, { 0xC00B354Cu, 0x0080257Eu },
+        { 0xC00C3638u, 0x0775002Au }, { 0xC00C363Cu, 0x076006EAu },
+        { 0xC00C5804u, 0x00900FD8u }, { 0xC00C5808u, 0x000489A0u },
+    } },
+    /* MS-70CDR 2.10 */
+    { 0xC009BF58u, 0xC0096B90u, 0xC00EF824u, 0xC0095604u,
+      0xC00AED24u, 0x40B8A120u, 0x40E0A120u, { 0xC00AED08u, 0x20F0A120u, 0xC00AED18u, 0x0000E31Eu }, {
+        { 0xC00CBF40u, 0x27773577u }, { 0xC00CBF44u, 0x85778677u }, { 0xC00CBF48u, 0xB64631F7u },
+        { 0xC00CBF4Cu, 0x02E7442Bu }, { 0xC00CBF50u, 0x01E74228u },
+        { 0xC00BB168u, 0x1021BC13u }, { 0xC00BB16Cu, 0x0200A46Du }, { 0xC00BADA8u, 0x033CFFA9u },
+        { 0xC00A212Cu, 0x00DBC028u }, { 0xC00A2130u, 0x022B0228u }, { 0xC00A2138u, 0x00E00768u },
+        { 0xC00A2140u, 0x026004E9u }, { 0xC00A2190u, 0x00055028u }, { 0xC00A21E4u, 0x02815450u },
+        { 0xC00AECB4u, 0x0535C828u }, { 0xC00AECB8u, 0x056004E8u }, { 0xC00AECCCu, 0x0000376Eu },
+        { 0xC00AECD0u, 0x0200366Cu },
+        { 0xC00CEEA8u, 0x0535C828u }, { 0xC00CEF8Cu, 0x0080377Eu },
+        { 0xC00DD818u, 0x077BA42Au }, { 0xC00DD81Cu, 0x0760076Au },
+        { 0xC00DF764u, 0x00900FD8u }, { 0xC00DF768u, 0x000489A0u },
+    } },
+    /* MS-50G 3.10 */
+    { 0xC009BF58u, 0xC0096B90u, 0xC00EFDA4u, 0xC0095604u,
+      0xC00AEF38u, 0x40C6A120u, 0x40ECA120u, { 0xC00AEF20u, 0x20ECA120u, 0xC00AEF30u, 0x0000EB1Eu }, {
+        { 0xC00CC680u, 0x27773577u }, { 0xC00CC684u, 0x85778677u }, { 0xC00CC688u, 0xB64631F7u },
+        { 0xC00CC68Cu, 0x02E9C02Bu }, { 0xC00CC690u, 0x01E9BE28u },
+        { 0xC00AB784u, 0x1041E013u }, { 0xC00AB788u, 0x0200A96Cu }, { 0xC00BA650u, 0x033CFFA9u },
+        { 0xC00A212Cu, 0x00DE2828u }, { 0xC00A2130u, 0x022B0228u }, { 0xC00A2138u, 0x00E00768u },
+        { 0xC00A2140u, 0x026004E9u }, { 0xC00A2190u, 0x00055028u }, { 0xC00A21E4u, 0x02815450u },
+        { 0xC00AEE9Cu, 0x0535C828u }, { 0xC00AEEA0u, 0x056004E8u }, { 0xC00AEEE8u, 0x0000396Eu },
+        { 0xC00AEEECu, 0x0200386Cu },
+        { 0xC00CF2E8u, 0x0535C828u }, { 0xC00CF3CCu, 0x0080397Eu },
+        { 0xC00DDCD8u, 0x077E602Au }, { 0xC00DDCDCu, 0x0760076Au },
+        { 0xC00DFCA4u, 0x00900FD8u }, { 0xC00DFCA8u, 0x000489A0u },
+    } },
+    /* MS-60B 2.10 */
+    { 0xC008C6A0u, 0xC0086CA0u, 0xC00DFDD4u, 0xC0085714u,
+      0xC009EBC4u, 0x40B8A120u, 0x40E0A120u, { 0xC009EBA8u, 0x20F0A120u, 0xC009EBB8u, 0x0000EB1Eu }, {
+        { 0xC00BC500u, 0x27773577u }, { 0xC00BC504u, 0x85778677u }, { 0xC00BC508u, 0xB64631F7u },
+        { 0xC00BC50Cu, 0x02EA982Bu }, { 0xC00BC510u, 0x01EA9628u },
+        { 0xC009B5E4u, 0x1041E413u }, { 0xC009B5E8u, 0x0200A66Cu }, { 0xC00AA664u, 0x033CFFA9u },
+        { 0xC009200Cu, 0x00DF3428u }, { 0xC0092010u, 0x022B8A28u }, { 0xC0092018u, 0x00E006E8u },
+        { 0xC0092020u, 0x02600469u }, { 0xC0092070u, 0x00055028u }, { 0xC00920C4u, 0x02815450u },
+        { 0xC009EB54u, 0x05365028u }, { 0xC009EB58u, 0x05600468u }, { 0xC009EB6Cu, 0x0000396Eu },
+        { 0xC009EB70u, 0x0200386Cu },
+        { 0xC00BF708u, 0x05365028u }, { 0xC00BF7ECu, 0x0080397Eu },
+        { 0xC00CDEB8u, 0x077E782Au }, { 0xC00CDEBCu, 0x076006EAu },
+        { 0xC00CFF24u, 0x00900FD8u }, { 0xC00CFF28u, 0x000489A0u },
+    } },
+};
+
+/* Which known OS is this (index + 1, 0 = unknown)? Only reads. */
+MG_EXPAND_PRAGMA(FUNC_CANNOT_INLINE(mg_fw_find))
+MG_EXPAND_PRAGMA(CODE_SECTION(mg_fw_find, ".text"))
+static uint32_t mg_fw_find(void)
 {
-    return MG_REG(0xC00B05C0u) == 0x27773577u && MG_REG(0xC00B05C4u) == 0x85778677u &&
-           MG_REG(0xC00B05C8u) == 0xB64631F7u && MG_REG(0xC00B05CCu) == 0x02C53A2Bu &&
-           MG_REG(0xC00B05D0u) == 0x01C50628u &&
-           MG_REG(0xC009B278u) == 0x0200736Du && MG_REG(0xC009B280u) == 0x10089013u &&
-           MG_REG(0xC008B318u) == 0x02C65A28u && MG_REG(0xC008B320u) == 0x02104CA0u &&
-           MG_REG(0xC007DF8Cu) == 0x00C56C28u && MG_REG(0xC007DF90u) == 0x02078028u &&
-           MG_REG(0xC007DF98u) == 0x00E006E8u && MG_REG(0xC007DFA0u) == 0x026003E9u &&
-           MG_REG(0xC007DFF0u) == 0x00055028u &&
-           MG_REG(0xC00846D0u) == 0x05124828u && MG_REG(0xC00846D4u) == 0x056003E8u &&
-           MG_REG(0xC00846ECu) == 0x0000256Eu && MG_REG(0xC00846F0u) == 0x0200246Cu &&
-           MG_REG(0xC00B3468u) == 0x05124828u && MG_REG(0xC00B354Cu) == 0x0080257Eu &&
-           MG_REG(0xC00C3638u) == 0x0775002Au && MG_REG(0xC00C363Cu) == 0x076006EAu &&
-           MG_REG(0xC00C5804u) == 0x00900FD8u && MG_REG(0xC00C5808u) == 0x000489A0u;
+    uint32_t k, i;
+    for (k = 0u; k < MG_NFW; k++) {
+        for (i = 0u; i < MG_NSIG && MG_REG(mg_fws[k].sig[i][0]) == mg_fws[k].sig[i][1]; i++) { }
+        if (i == MG_NSIG) return k + 1u;
+    }
+    return 0u;
 }
 
 /* Scheduler table word 0 and entry count as the OS rebuild makes them from its endpoint
  * records (per channel i = 0..3: TX entry i, then RX entry i | 0x80); addtx adds the TX
  * entry of endpoint 4 as if the OS were sending. */
 MG_EXPAND_PRAGMA(FUNC_ALWAYS_INLINE(mg_sched))
-static inline void mg_sched(MgState *g, uint32_t addtx)
+static inline void mg_sched(MgState *g, const MgFw *f, uint32_t addtx)
 {
     uint32_t i, n = 0u, t = 0u, tx;
 #pragma UNROLL(1)
     for (i = 0u; i < 4u; i++) {
-        tx = MG_REG(MG_TXREC0 + MG_STRIDE * i) | MG_REG(MG_TXREC0 + 4u + MG_STRIDE * i);
+        tx = MG_REG(f->tx + MG_STRIDE * i) | MG_REG(f->tx + 4u + MG_STRIDE * i);
         if (i == 3u && addtx) tx = 1u;
         if (tx) {
             if (n < 4u) t |= i << (n << 3);
             n++;
         }
-        if (MG_REG(MG_RXREC0 + MG_STRIDE * i)) {
+        if (MG_REG(f->tx + MG_RXOFF + MG_STRIDE * i)) {
             if (n < 4u) t |= (i | 0x80u) << (n << 3);
             n++;
         }
@@ -165,28 +227,22 @@ static inline uint32_t mg_put(MgState *g, uint32_t st, uint32_t d1, uint32_t d2)
 }
 
 /* Program Change from USB: the OS's MIDI parser picks its Program Change path with one
- * predicated branch (0xC0084744, stock 0x40B8A120 = BNOP 0xC00848B0, "status = 0xC0").
- * The patched word jumps to the parser's own skip path (0xC00848F8) instead, so the OS
- * ignores the message (no patch switch); the bytes still pass the ring. Only these two
- * words are ever written, and only when two neighbouring words of the parser are the
- * known ones. The same site in the other OSes (word / skip target):
- *   MS-70CDR 2.10  0xC00AED24  0x40B8A120 -> 0x40E0A120  (skip 0xC00AEEE0)
- *   MS-50G   3.10  0xC00AEF38  0x40C6A120 -> 0x40ECA120  (skip 0xC00AF0F8)
- *   MS-60B   2.10  0xC009EBC4  0x40B8A120 -> 0x40E0A120  (skip 0xC009ED80)
- * The OS keeps the patched word until it is written back or the pedal restarts. */
-#define MG_PCSITE     0xC0084744u
-#define MG_PC_STOCK   0x40B8A120u
-#define MG_PC_SKIP    0x40DCA120u
+ * predicated branch (MgFw.pc; G1Xon 0xC0084744, stock word = BNOP 0xC00848B0, "status =
+ * 0xC0"). The patched word (skip) jumps to the parser's own skip path (0xC00848F8) instead,
+ * so the OS ignores the message (no patch switch); the bytes still pass the ring. Only these
+ * two words are ever written, and only when two neighbouring words of the parser (nb) are
+ * the known ones. The OS keeps the patched word until it is written back or the pedal
+ * restarts. */
 #define MG_L1DWB      0x01845040u
 #define MG_L1PINV     0x01845028u
 MG_EXPAND_PRAGMA(FUNC_CANNOT_INLINE(mg_pcset))
 MG_EXPAND_PRAGMA(CODE_SECTION(mg_pcset, ".text"))
-static void mg_pcset(uint32_t want)
+static void mg_pcset(const MgFw *f, uint32_t want)
 {
-    uint32_t cur = MG_REG(MG_PCSITE), n;
-    if ((cur != MG_PC_STOCK && cur != MG_PC_SKIP) || cur == want) return;
-    if (MG_REG(0xC0084728u) != 0x20ECA120u || MG_REG(0xC0084738u) != 0x00009B1Eu) return;
-    MG_REG(MG_PCSITE) = want;
+    uint32_t cur = MG_REG(f->pc), n;
+    if ((cur != f->stock && cur != f->skip) || cur == want) return;
+    if (MG_REG(f->nb[0]) != f->nb[1] || MG_REG(f->nb[2]) != f->nb[3]) return;
+    MG_REG(f->pc) = want;
     MG_REG(MG_L1DWB) = 1u;
     for (n = 0u; n < 4096u && MG_REG(MG_L1DWB); n++) { }
     MG_REG(MG_L1PINV) = 1u;
@@ -197,7 +253,7 @@ static void mg_pcset(uint32_t want)
 /* send gate now: bit 0 queue non-empty, 1 hosts (cnt != 0), 2 q28 has a descriptor, 3 q22 pending,
  * 4 L2 write-back busy, 5 TX3 record set, 6 scheduler control = ours, 7 kick running, 8..10 cnt,
  * 11.. stuck count */
-static uint32_t mg_gate(const MgState *g)
+static uint32_t mg_gate(const MgState *g, const MgFw *f)
 {
     return (g->qt != g->qh) | (g->cnt != 0u) << 1 | !!(MG_REG(MG_PEND0) & MG_PEND_Q28) << 2 |
            !!(MG_REG(MG_PEND0) & MG_PEND_Q22) << 3 | !!MG_REG(MG_L2WWC) << 4 |
@@ -216,6 +272,7 @@ void MG_AUDIO_FUNC(unsigned int *ctx)
     uint32_t fc, end, i, n, b, rs, hi, wr, rd, st, d1, d2, on, gin, gout, gpc, dv;
     volatile uint32_t *w;
     MgState *g;
+    const MgFw *f;
     MbIn *mi;
     MbOut *mo;
 
@@ -234,14 +291,18 @@ void MG_AUDIO_FUNC(unsigned int *ctx)
 #pragma UNROLL(1)
         for (i = 0u; i < sizeof(MgState) / 4u; i++) w[i] = 0u;
         g->key = d3;
-        if (!mg_fw_ok()) { g->magic = MG_BAD; return; }
-        g->rd = MG_REG(MG_WR) & MG_RMASK;
+        i = mg_fw_find();
+        if (!i) { g->magic = MG_BAD; return; }
+        g->fw = i - 1u;
+        g->rd = MG_REG(mg_fws[i - 1u].wr) & MG_RMASK;
         g->in.chmask = MB_ALLCH;
         g->magic2 = MG_MAGIC;
         g->magic = MG_MAGIC;
     }
+    if (g->fw >= MG_NFW) return;
+    f = &mg_fws[g->fw];
     /* the slot is being replaced: write nothing more */
-    if (MG_REG(MG_REC + 44u * slot + 4u) != MG_ID) return;
+    if (MG_REG(f->rec + 44u * slot + 4u) != MG_ID) return;
     g->calls++;
     mi = &g->in;
     mo = &g->out;
@@ -253,7 +314,7 @@ void MG_AUDIO_FUNC(unsigned int *ctx)
      * change (Pass or the effect off writes the stock word back) */
     gpc = on && params[7] > 0.005f;
     if (g->pcw != gpc + 1u) {
-        mg_pcset(gpc ? MG_PC_SKIP : MG_PC_STOCK);
+        mg_pcset(f, gpc ? f->skip : f->stock);
         g->pcw = gpc + 1u;
     }
 
@@ -302,9 +363,9 @@ void MG_AUDIO_FUNC(unsigned int *ctx)
 
     /* ---- USB IN -> bus ---- */
     mb_out_tick(mo, ctx, MB_F_OUT | MB_F_IN);
-    wr = MG_REG(MG_WR);
+    wr = MG_REG(f->wr);
     if (wr <= MG_RMASK) {
-        const volatile uint8_t *ring = (const volatile uint8_t *)(uintptr_t)MG_RING;
+        const volatile uint8_t *ring = (const volatile uint8_t *)(uintptr_t)f->ring;
         rd = g->rd;
         rs = g->rs;
 #pragma UNROLL(1)
@@ -347,7 +408,7 @@ void MG_AUDIO_FUNC(unsigned int *ctx)
             if (g->empty < MG_SETTLE) g->tmo++;
             else g->fail = 0u;                  /* the host collected it */
             if (MG_REG(MG_SCHED_CTL) == g->ctl && !(MG_REG(MG_TX3) | MG_REG(MG_TX3 + 4u))) {
-                mg_sched(g, 0u);
+                mg_sched(g, f, 0u);
                 MG_REG(MG_SCHED_TAB) = g->tab;
                 MG_REG(MG_SCHED_CTL) = g->cnt ? 0x80000000u | (g->cnt - 1u) : 0u;
                 (void)MG_REG(MG_SCHED_CTL);
@@ -357,9 +418,9 @@ void MG_AUDIO_FUNC(unsigned int *ctx)
         }
     } else if (g->qt != g->qh) {
         /* ---- USB OUT: send the queue (gates: never wait, retry next call) ---- */
-        mg_sched(g, 0u);
+        mg_sched(g, f, 0u);
 #ifdef MG_PROBE
-        if (++g->wait == 1024u) g->lat = mg_gate(g);
+        if (++g->wait == 1024u) g->lat = mg_gate(g, f);
 #endif
         if (MG_REG(MG_PEND0) & MG_PEND_Q22) {
             /* a descriptor nobody collects (the host was not reading bulk IN when it went in, or
@@ -392,7 +453,7 @@ void MG_AUDIO_FUNC(unsigned int *ctx)
         /* empty endpoint records (a host that closed and reopened its USB connection: the OS
          * drops them and does not rebuild): send anyway with the TX entry of endpoint 4 only */
         fc = !g->cnt;
-        if (fc) mg_sched(g, 1u);
+        if (fc) mg_sched(g, f, 1u);
         if ((MG_REG(MG_PEND0) & (MG_PEND_Q28 | MG_PEND_Q22)) == MG_PEND_Q28 &&
                    !MG_REG(MG_L2WWC) && !(MG_REG(MG_TX3) | MG_REG(MG_TX3 + 4u)) &&
                    g->cnt < 4u && (fc || MG_REG(MG_SCHED_CTL) == (0x80000000u | (g->cnt - 1u)))) {
@@ -419,7 +480,7 @@ void MG_AUDIO_FUNC(unsigned int *ctx)
                     w[7] = (uint32_t)(uintptr_t)pk;
                     (void)w[7];                             /* descriptor out before the push */
                     MG_REG(MG_PUSH22) = dv;
-                    mg_sched(g, 1u);                        /* kick: table, then control */
+                    mg_sched(g, f, 1u);                        /* kick: table, then control */
                     MG_REG(MG_SCHED_TAB) = g->tab;
                     g->ctl = 0x80000000u | (g->cnt - 1u);
                     MG_REG(MG_SCHED_CTL) = g->ctl;
@@ -451,9 +512,9 @@ void MG_AUDIO_FUNC(unsigned int *ctx)
      * is ours, 8 kick running (0 = nothing latched yet) */
 #pragma UNROLL(1)
     for (i = 0u; i < 5u; i++)
-        if (MG_REG(MG_REC + 44u * i + 4u) == 0x07000212u) break;
+        if (MG_REG(f->rec + 44u * i + 4u) == 0x07000212u) break;
     if (i < 5u) {
-        volatile uint32_t *r = (volatile uint32_t *)(uintptr_t)(MG_REC + 44u * i);
+        volatile uint32_t *r = (volatile uint32_t *)(uintptr_t)(f->rec + 44u * i);
         dv = 0u;
 #pragma UNROLL(1)
         for (b = 0u; b < 8u; b++) dv = dv * 10u + (g->lat >> b & 1u);
@@ -463,11 +524,11 @@ void MG_AUDIO_FUNC(unsigned int *ctx)
         r[5] = g->nout & 255u;
         d1 = 0u;
 #pragma UNROLL(1)
-        for (b = 0u; b < 4u; b++) d1 = d1 * 2u + !!(MG_REG(MG_TXREC0 + MG_STRIDE * b) | MG_REG(MG_TXREC0 + 4u + MG_STRIDE * b));
+        for (b = 0u; b < 4u; b++) d1 = d1 * 2u + !!(MG_REG(f->tx + MG_STRIDE * b) | MG_REG(f->tx + 4u + MG_STRIDE * b));
         r[6] = d1;                      /* knob 5: TX records 0..3 non-empty, binary (bit 0 = TX3) */
         d1 = 0u;
 #pragma UNROLL(1)
-        for (b = 0u; b < 4u; b++) d1 = d1 * 2u + !!MG_REG(MG_RXREC0 + MG_STRIDE * b);
+        for (b = 0u; b < 4u; b++) d1 = d1 * 2u + !!MG_REG(f->tx + MG_RXOFF + MG_STRIDE * b);
         r[7] = d1 + (g->wait >= 1024u) * 16u;   /* knob 6: RX records 0..3 (bit 0 = RX3), +16 = stuck now */
         r[8] = g->forced & 255u;
         r[10] = !!(MG_REG(MG_PEND0) & MG_PEND_Q22) | !!(MG_REG(MG_PEND0) & MG_PEND_Q28) * 2u |
