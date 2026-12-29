@@ -26,6 +26,15 @@
  * channels it played on, sent to USB. PC (Block / Pass): Block makes the OS ignore a
  * Program Change from USB (see mg_pcset); Pass, or the effect switched off, restores it.
  *
+ * Ch1 / Vol1: the instrument and volume of MIDI channel 1 (a USB keyboard's usual channel;
+ * our own senders keep off it). The other slots' info blocks (fxinfo.h) are looked at a slot
+ * per call: the first live one that plays channel 1 and has a sound list (SndBank, SndBank2) is
+ * the source: its list gives Ch1's names and its run-time max. The values go to it on the own
+ * midibus port as Program Change + CC 7: when a knob turns, when the source appears and once per
+ * round of looks (it may have restarted). A Program Change / CC 7 on channel 1 from USB takes
+ * over until the knob turns or the patch is loaded again: the last change wins. No source:
+ * "---", nothing sent. (The own port is never sent to USB.)
+ *
  * Runs only on the firmwares it was read from: the words of the OS code it relies on are
  * checked once per state set-up and pick the table row; on any other firmware it does nothing.
  * Never writes once its own slot record no longer holds MidiGate (the slot is being
@@ -39,7 +48,19 @@
  */
 
 #include <stdint.h>
+#include <c6x.h>                        /* TSCL */
+#define MB_MSG_CALLED                   /* mb_out_msg: one called copy */
 #include "midibus.h"
+#define ZM_STREAM      1
+#define ZM_DESC        _Fx_SFX_MidiGate_Desc
+#define ZM_MAGIC       0x4D475A31u      /* "MGZ1" (unused: no Floppy access) */
+#define ZM_FLOPPY_FXID 530u
+#define MG_CDP(x) _Pragma(#x)
+#define MG_CEX(x) MG_CDP(x)
+#define ZM_COLD(f) MG_CEX(FUNC_CANNOT_INLINE(f)) MG_CEX(CODE_SECTION(f, ".text")) MG_CEX(FUNC_INTERRUPT_THRESHOLD(f, 1)) \
+    MG_CEX(FUNCTION_OPTIONS(f, "--opt_for_space=3"))
+#include "zmenu.h"
+#include "fxinfo.h"
 
 #define MG_AUDIO_FUNC Fx_SFX_MidiGate
 #define MG_DO_PRAGMA(x) _Pragma(#x)
@@ -49,9 +70,9 @@ MG_EXPAND_PRAGMA(CODE_SECTION(MG_AUDIO_FUNC, ".audio"))
 #define MG_REG(a) (*(volatile uint32_t *)(uintptr_t)(a))
 
 #define MG_ID         ((7u << 24) | 529u)   /* own slot record word +4 (gid 7, fxid 529) */
-#define MG_MAGIC      0x4D474132u           /* "MGA2" */
+#define MG_MAGIC      0x4D474133u           /* "MGA3"; new value on any state layout change */
 #define MG_BAD        0x4D474130u           /* unknown firmware: do nothing */
-#define MG_STATE      1024u                 /* state bytes below the midibus port */
+#define MG_STATE      2048u                 /* state bytes below the midibus port */
 
 /* USB IN: the OS's receive ring (address: mg_fws) */
 #define MG_RMASK      4095u
@@ -79,6 +100,17 @@ MG_EXPAND_PRAGMA(CODE_SECTION(MG_AUDIO_FUNC, ".audio"))
 #define MG_NPK        16u                   /* packets per descriptor (64 B) */
 #define MG_NQ         64u                   /* packet queue (power of 2) */
 
+/* channel 1's sound */
+#define MG_K_SND      3u                    /* knobs Ch1, Vol1 (0-based) */
+#define MG_K_VOL      4u
+#define MG_MAXSND     127u                  /* sounds used of a list */
+#define MG_MAXVOL     100u
+#define MG_KSTEP      64u                   /* mg_ch1 runs every 64th call (~12 ms; every call: +1.7 % of a call) */
+#define MG_ROUND      (1024u / MG_KSTEP)    /* its runs between two rounds of looks (~0.19 s) */
+#define MG_ROUND0     8u                    /* ... while there is no source (~93 ms; > MB_NSLOT, >= FI_LOOK calls) */
+#define MG_PGAP       4u                    /* its runs between redraw posts (~46 ms) */
+#define MG_AWAY_CYC   9000000u              /* a TSCL gap between calls that means away (~50 ms) */
+
 typedef struct {
     uint32_t magic;                     /* MG_MAGIC / MG_BAD */
     uint32_t key;                       /* ctx[3] at set-up (another slot = new state) */
@@ -102,9 +134,17 @@ typedef struct {
     uint32_t pad1;                      /* q at +448 */
     uint32_t q[MG_NQ];
     uint32_t pk[2][MG_NPK];
+    ZmStream zm;                        /* own slot, OS row, redraw posts (zmenu.h) */
+    uint32_t tick, t0, patch;           /* mg_ch1's runs into the round; TSCL at the last one; the patch then */
+    uint32_t fiok, fihb[MB_NSLOT];      /* bit s: slot s had a valid info block at the last look; its heartbeat */
+    uint32_t src, ns, sum;              /* the source: slot + 1 (0 = none), sounds, its block's sum */
+    uint32_t ks, kv;                    /* knobs Ch1 / Vol1 as last seen (+1, 0 = not yet) */
+    uint32_t snd, cc, send;             /* channel 1 now: sound, CC 7; 1 = to be sent */
     uint8_t  last[64];                  /* last program / bank MSB / volume / bank LSB (+1) per channel */
     uint32_t magic2;
 } MgState;
+
+static volatile MgState *mg_g = 0;      /* for the knob text (it gets no ctx) */
 
 /* One known OS. sig: address, word pairs of the OS code MidiGate relies on, in this order:
  * Event_post, the OS version, the scheduler rebuild (endpoint records), the MIDI task's
@@ -249,6 +289,91 @@ static void mg_pcset(const MgFw *f, uint32_t want)
     for (n = 0u; n < 4096u && MG_REG(MG_L1PINV); n++) { }
 }
 
+/* Slot s's info block, once per round: live = valid at the last look too and the heartbeat
+ * moved since. */
+ZM_COLD(mg_look)
+static void mg_look(MgState *g, uint32_t me, uint32_t s)
+{
+    uint32_t a, hb, live, p, n = 0u, w, sum = 0u;
+    a = s == me ? 0u : fi_at_slot(g->key, me, s);
+    hb = a ? ((const FiHdr *)(uintptr_t)a)->hb : g->fihb[s];
+    live = a && (g->fiok >> s & 1u) && hb != g->fihb[s];
+    g->fiok = (g->fiok & ~(1u << s)) | (uint32_t)(a != 0u) << s;
+    g->fihb[s] = hb;
+    if (live) {
+        p = fi_item(a, FI_CHANNELS);
+        if (p && (MG_REG(p) & 0xFFFFFFu) == FI_ITEM(FI_CHANNELS, 1u, 4u) && (MG_REG(p + 4u) & 1u)) {
+            p = fi_item(a, FI_SOUNDS);
+            w = p ? MG_REG(p) : 0u;
+            if ((w >> 16 & 255u) - 2u <= 2u) n = w >> 8 & 255u;     /* entries of 2, 3 or 4 bytes */
+            if (n > MG_MAXSND) n = MG_MAXSND;
+            sum = ((const FiHdr *)(uintptr_t)a)->sum;
+        }
+    }
+    if (n) {
+        if (g->src && g->src < s + 1u) return;      /* a source before it in the chain */
+        if (g->src == s + 1u && g->sum == sum) return;
+        g->src = s + 1u;
+        g->send = 1u;
+    } else {
+        if (g->src != s + 1u) return;
+        g->src = 0u;                                /* gone */
+    }
+    g->ns = n;
+    g->sum = sum;
+    g->zm.posts = ZM_POSTS;                         /* Ch1's text changed */
+    g->zm.postWait = 0u;
+}
+
+/* The redraw posts. Not at --opt_for_space=3 (ZM_COLD): the firmware call through a pointer
+ * would become __c6xabi_call_stub. */
+MG_EXPAND_PRAGMA(FUNC_CANNOT_INLINE(mg_post))
+MG_EXPAND_PRAGMA(CODE_SECTION(mg_post, ".text"))
+static void mg_post(MgState *g)
+{
+    zm_s_post(&g->zm);
+    if (g->zm.postWait > MG_PGAP) g->zm.postWait = MG_PGAP;     /* (zmenu's gap is in calls) */
+}
+
+/* Knobs Ch1 / Vol1, every MG_KSTEP calls: the source, the values to it (the own port's budget: before the
+ * USB bytes of the call). */
+ZM_COLD(mg_ch1)
+static void mg_ch1(MgState *g, unsigned int *ctx, MbOut *mo)
+{
+    const float *params = (const float *)(uintptr_t)ctx[1];
+    uint32_t t = TSCL, me = (uint32_t)ctx[0], v, p;
+    zm_s_keep(&g->zm, ctx);
+    p = g->zm.ft ? ZM_U32(g->zm.ft->patch) : 0u;
+    if (t - g->t0 > MG_AWAY_CYC || p != g->patch) { /* back after a gap, another patch: all from the knobs */
+        g->patch = p;
+        g->fiok = g->src = g->ns = g->ks = g->kv = g->tick = 0u;
+        g->zm.posts = ZM_POSTS;
+        g->zm.postWait = 0u;
+    }
+    g->t0 = t;
+    v = zm_knob(params[5u + MG_K_SND], MG_MAXSND - 1u) + 1u;
+    if (v != g->ks) { g->ks = v; g->snd = v - 1u; g->send = 1u; }
+    v = zm_knob(params[5u + MG_K_VOL], MG_MAXVOL) + 1u;
+    if (v != g->kv) { g->kv = v; g->cc = ((v - 1u) * 325u + 128u) >> 8; g->send = 1u; }   /* 0..100 -> 0..127 */
+
+    v = g->tick;
+    g->tick = v + 1u < (g->src ? MG_ROUND : MG_ROUND0) ? v + 1u : 0u;
+    if (v < MB_NSLOT) mg_look(g, me, v);
+    else if (v == MB_NSLOT) {
+        /* Ch1's max follows the list (own descriptor +0x0C, as SongBox's) */
+        volatile unsigned int *d = (volatile unsigned int *)ZM_DESC + 12u * (2u + MG_K_SND) + 3u;
+        v = g->ns > 1u ? g->ns - 1u : MG_MAXSND - 1u;
+        if (d[0] != v) d[0] = v;
+        g->send = 1u;                               /* once per round */
+    }
+    if (g->send && g->src && mb_out_room(mo) >= 5u) {
+        g->send = 0u;
+        mb_out_msg(mo, 0xC0u, g->snd < g->ns ? g->snd : g->ns - 1u, 0u);
+        mb_out_msg(mo, 0xB0u, 7u, g->cc);
+    }
+    if (g->zm.posts) mg_post(g);
+}
+
 #ifdef MG_PROBE
 /* send gate now: bit 0 queue non-empty, 1 hosts (cnt != 0), 2 q28 has a descriptor, 3 q22 pending,
  * 4 L2 write-back busy, 5 TX3 record set, 6 scheduler control = ours, 7 kick running, 8..10 cnt,
@@ -294,6 +419,8 @@ void MG_AUDIO_FUNC(unsigned int *ctx)
         i = mg_fw_find();
         if (!i) { g->magic = MG_BAD; return; }
         g->fw = i - 1u;
+        g->zm.fw = zm_fw_ok();
+        g->zm.fwx = ~g->zm.fw;
         g->rd = MG_REG(mg_fws[i - 1u].wr) & MG_RMASK;
         g->in.chmask = MB_ALLCH;
         g->magic2 = MG_MAGIC;
@@ -304,6 +431,7 @@ void MG_AUDIO_FUNC(unsigned int *ctx)
     /* the slot is being replaced: write nothing more */
     if (MG_REG(f->rec + 44u * slot + 4u) != MG_ID) return;
     g->calls++;
+    mg_g = g;
     mi = &g->in;
     mo = &g->out;
 
@@ -363,6 +491,7 @@ void MG_AUDIO_FUNC(unsigned int *ctx)
 
     /* ---- USB IN -> bus ---- */
     mb_out_tick(mo, ctx, MB_F_OUT | MB_F_IN);
+    if (!(g->calls & (MG_KSTEP - 1u))) mg_ch1(g, ctx, mo);
     wr = MG_REG(f->wr);
     if (wr <= MG_RMASK) {
         const volatile uint8_t *ring = (const volatile uint8_t *)(uintptr_t)f->ring;
@@ -392,7 +521,12 @@ void MG_AUDIO_FUNC(unsigned int *ctx)
                 if (hi == 0xC0u) g->npc++;
 #endif
                 if (hi == 0x90u && d2 && !gin) continue;
-                if (mb_out_msg(mo, rs, d1, d2)) g->nin++;
+                if (mb_out_msg(mo, rs, d1, d2)) {
+                    g->nin++;
+                    /* channel 1's sound / volume from the keyboard: takes over from the knobs */
+                    if (rs == 0xC0u && d1 < g->ns) g->snd = d1;
+                    if (rs == 0xB0u && d1 == 7u) g->cc = d2;
+                }
             }
         }
         g->rd = rd;
@@ -554,4 +688,33 @@ int GetString_MgPc(unsigned int v, char *s)
     if (v) { s[0] = 'B'; s[1] = 'l'; s[2] = 'o'; s[3] = 'c'; s[4] = 'k'; s[5] = 0; return 5; }
     s[0] = 'P'; s[1] = 'a'; s[2] = 's'; s[3] = 's'; s[4] = 0;
     return 4;
+}
+
+/* Ch1: the sound's name from the source's list (read where it is published, checked first);
+ * past the list: the last one, as sent. */
+MG_EXPAND_PRAGMA(CODE_SECTION(GetString_MgSnd, ".text"))
+MG_EXPAND_PRAGMA(FUNCTION_OPTIONS(GetString_MgSnd, "--opt_for_space=3"))
+int GetString_MgSnd(unsigned int v, char *s)
+{
+    const volatile MgState *g = mg_g;
+    const volatile uint8_t *q;
+    uint32_t a, p = 0u, w, n;
+    int i = 0;
+    if (g && g->magic == MG_MAGIC && g->magic2 == MG_MAGIC && g->src) {
+        a = fi_at_slot(g->key, g->zm.slot, g->src - 1u);
+        if (a) p = fi_item(a, FI_SOUNDS);
+    }
+    if (p) {
+        w = MG_REG(p) >> 16 & 255u;
+        n = MG_REG(p) >> 8 & 255u;
+        if (n && w - 2u <= 2u) {
+            if (v >= n) v = n - 1u;
+            q = (const volatile uint8_t *)(uintptr_t)(p + 4u + w * v);
+            if (w == 4u) { q++; w = 3u; }           /* the kind byte */
+            for (; (uint32_t)i < w && q[i] >= 0x20u && q[i] < 0x7Fu; i++) s[i] = (char)q[i];
+        }
+    }
+    if (!i) { s[0] = s[1] = s[2] = '-'; i = 3; }
+    s[i] = 0;
+    return i;
 }

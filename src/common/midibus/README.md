@@ -21,7 +21,7 @@ DIN MIDI.
 | Port version | 2 |
 | Tested | B1Xon 1.30 (G1on family), with probe effects: order, drops, bursts, running status, channel filter, merging two senders, both chain orders, and deleting, replacing and moving effects while they send |
 | Untested | the MS pedals (MS-50G, MS-60B, MS-70CDR). Their firmware builds the slot descriptors the same way (see below), so it should work there, but it has not run on one |
-| Used by | MelodyBox (channels 1 and 2), SongBox (channels 3 and 4) and SndBank (plays both), in development, not released; tested on the B1Xon including deleting and moving MelodyBox while it plays |
+| Used by | MelodyBox (channels 5 and 6), SongBox (channels 3 and 4), MidiGate (USB MIDI, any channel) and SndBank (plays channels 1-8); tested on the B1Xon including deleting and moving MelodyBox while it plays |
 
 ## How an effect finds the other slots
 
@@ -135,12 +135,14 @@ same call; a receiver before it hears it one call later (~0.18 ms).
 
 | Channels | Sender |
 |---|---|
-| 1, 2 | MelodyBox: track 1, track 2 |
+| 1 | a USB keyboard through MidiGate, which also sets this channel's sound and volume (its Ch1 / Vol1 knobs) |
+| 2 | free (USB) |
 | 3, 4 | SongBox: bass, chords |
-| 5, 6 | a second MelodyBox: track 1, track 2 |
-| 7..16 | free |
+| 5, 6 | MelodyBox: track 1, track 2 (before 1.13: 1, 2) |
+| 7, 8 | a second MelodyBox: track 1, track 2 (before 1.13: 5, 6) |
+| 9..16 | free |
 
-A new sending effect takes free channels. SndBank plays channels 1-6
+A new sending effect takes free channels. SndBank plays channels 1-8
 (8 voices shared by all of them).
 
 ## Messages

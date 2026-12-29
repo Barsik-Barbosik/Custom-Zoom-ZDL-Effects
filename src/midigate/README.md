@@ -2,13 +2,33 @@
 
 <img src="../../docs/images/midigate.png" width="538" height="358" alt="MidiGate screen image">
 
-**For the G1on family (G1on, G1Xon, B1on, B1Xon); tested on a B1Xon 1.30** with MIDI-OX and with an Android phone as the USB host: notes in and out work. **MS pedals:** version 1.14 also supports the MS-70CDR 2.10, MS-50G 3.10 and MS-60B 2.10. It passed in an emulator running their firmware (notes in and out, PC knob) but is untested on a real MS pedal. The older 0.11 does nothing on an MS pedal.
+**MidiGate works in both directions over the pedal's USB port:**
+
+- **It receives:** notes and other MIDI events from external devices (a MIDI keyboard, a DAW, a phone app) play the effects in the pedal.
+- **It sends:** notes and other MIDI events from the effects in the pedal (MelodyBox, SongBox) go out to external devices, so a DAW can record them or another synth can play them.
+
+The pedal is a USB device, so a computer or phone has to be the USB host in between: it connects the keyboard or synth with the pedal's MIDI port.
+
+## Smallest chains
+
+| To | Effects in the patch | Status |
+|---|---|---|
+| Play the pedal from a MIDI keyboard or DAW (MIDI in) | MidiGate + [SndBank](../sndbank/README.md) | Works on a B1Xon |
+| Send the pedal's notes to a DAW or synth (MIDI out) | [MelodyBox](../melodybox/README.md) or [SongBox](../songbox/README.md) + MidiGate | Notes out work on a B1Xon |
+
+For MIDI in, set In to On and play on channel 1; Ch1 selects the sound and Vol1 its volume (version 1.15). For MIDI out, set Out to On. Both directions can be on at the same time.
+
+## Details
+
+**For the G1on family (G1on, G1Xon, B1on, B1Xon); tested on a B1Xon 1.30** with MIDI-OX and with an Android phone as the USB host: notes in and out work. **MS pedals:** version 1.14 also supports the MS-70CDR 2.10, MS-50G 3.10 and MS-60B 2.10. All its functions are there on these three too. Notes in and out, the PC knob and (version 1.15) the Ch1 and Vol1 knobs passed in an emulator running their firmware, but nothing was tested on a real MS pedal. The older 0.11 does nothing on an MS pedal.
 
 **Works on the stock Zoom firmware.** No custom firmware is needed: MIDISTOMP, which adds MIDI features to the MS pedals, has no build for the G1on family.
 
+> **Warning: MidiGate and MIDISTOMP together are untested.** I don't know how MIDISTOMP handles MIDI internally, or whether its MIDI routing can conflict with MidiGate (for example lost or doubled notes, or unexpected patch changes). If you try MidiGate on a pedal with MIDISTOMP, do it at your own risk and save your patches first.
+
 MidiGate connects the pedal's USB MIDI port with the [MIDI bus](../common/midibus/README.md) between our effects:
 
-- **USB MIDI in -> bus:** notes, controllers and clock sent from a computer go onto the bus, channels unchanged. [SndBank](../sndbank/README.md) then plays them (since SndBank 1.12.0 with the key velocity), so the pedal works as a USB MIDI sound module. SndBank plays channels 1-6; MelodyBox and SongBox in the same chain use some of these (see the bus's channel table).
+- **USB MIDI in -> bus:** notes, controllers and clock sent from a computer go onto the bus, channels unchanged. [SndBank](../sndbank/README.md) then plays them (since SndBank 1.12.0 with the key velocity), so the pedal works as a USB MIDI sound module. SndBank plays channels 1-8 (since 1.13; before: 1-6). A keyboard on channel 1, the usual default, has that channel for itself: SongBox plays on 3 and 4, MelodyBox on 5 and 6 (a second one on 7 and 8).
 - **Bus -> USB MIDI out:** everything the other effects send on the bus (MelodyBox, SongBox, ...) goes to the computer, channels unchanged, so a DAW can record each part.
 
 What arrives from USB is not sent back to USB, and MidiGate does not pass the other effects' bus messages on to its own port.
@@ -28,27 +48,33 @@ Sound select (program change, bank select, volume) goes to USB only when a value
 | In | Off / On | USB MIDI in -> bus |
 | Out | Off / On | bus -> USB MIDI out |
 | PC | Pass / Block | Block: the pedal ignores a Program Change from USB. Pass: it switches the patch as usual |
+| Ch1 | the sound's name (JzO, ReP, ...) | The instrument of MIDI channel 1, from the list of the SndBank (or SndBank2) in the patch. `---`: no SndBank in the patch |
+| Vol1 | 0 - 100 | The volume of MIDI channel 1: 50 is about the normal volume, 0 is silent |
 
 PC Block stays in force until PC is set to Pass (or the effect is switched off), also after another patch is selected; a restart of the pedal clears it. While it is in force, patch switching over USB does nothing, and the pedal's own buttons still work.
+
+**Ch1 and Vol1** set what a USB keyboard on channel 1 plays. Key velocity works as before, on top of Vol1. The last change wins: a program button or volume control on the keyboard (channel 1, PC on Block) takes over until the knob is turned or the patch is loaded again; the knobs do not follow it. Without a SndBank in the patch the two knobs do nothing and keep their values. Use one SndBank per patch: with two, both play every note, and Ch1 shows the first one's names.
+
+Update SndBank and MelodyBox together with MidiGate 1.15: a MelodyBox older than 1.13 still plays on channel 1 and keeps setting its own sound there. A patch saved with an older MidiGate may load with Vol1 at 0 (silent): set it and save the patch once.
 
 In / Out Off, or the effect switched off, stops new notes only. Note Off messages still pass, so no note hangs. When an effect that sent notes leaves the chain, MidiGate sends All Notes Off (CC 123) to the computer on the channels it played on.
 
 ## Effect
 
-Category SFX (gid 7), effect id 529, version 1.14. The title picture is `screen.png` (128x64, edited by hand). File name on the pedal: `MIDIGATE.ZDL`.
+Category SFX (gid 7), effect id 529, version 1.15. The title picture is `screen.png` (128x64, edited by hand). File name on the pedal: `MIDIGATE.ZDL`.
 
-The release build (`MidiGate.ZDL`, still version 0.11 for the G1on family only, from the [Releases](../../../../releases) page or `../../dist/`) needs 3 free flash blocks (11,535 B; version 1.14: 12,079 B, also 3 blocks). Install it as described in the [main README](../../README.md#install).
+The release build (`MidiGate.ZDL`, version 1.15, from the [Releases](../../../../releases) page or `../../dist/`) needs 4 free flash blocks (16,331 B). Install it as described in the [main README](../../README.md#install).
 
-It declares a DSP cost of 8 of the patch's 210. Measured in an emulator: about 3.6 % of an audio call on average with three sending effects in the patch, idle or playing; single calls reach about 13-17 % when notes go out to USB, and about 30 % when some 30 notes arrive at once. Not measured on the pedal.
+It declares a DSP cost of 8 of the patch's 210. Measured in an emulator: about 3.6 % of an audio call on average with three sending effects in the patch, idle or playing; single calls reach about 13-17 % when notes go out to USB, and about 30 % when some 30 notes arrive at once. Version 1.15 adds about 0.15 % on average. Not measured on the pedal.
 
 ## Pedals
 
 | Firmware | Status |
 |---|---|
 | G1on / G1Xon 1.21, B1on / B1Xon 1.30 | Works on a B1Xon 1.30 |
-| MS-70CDR 2.10 | Since 1.14; works in an emulator, untested on a pedal |
-| MS-50G 3.10 | Since 1.14; works in an emulator, untested on a pedal |
-| MS-60B 2.10 | Since 1.14; works in an emulator, untested on a pedal |
+| MS-70CDR 2.10 | Since 1.14; notes in / out, PC, Ch1 and Vol1 work in an emulator, untested on a pedal |
+| MS-50G 3.10 | Since 1.14; notes in / out, PC, Ch1 and Vol1 work in an emulator, untested on a pedal |
+| MS-60B 2.10 | Since 1.14; notes in / out, PC, Ch1 and Vol1 work in an emulator, untested on a pedal |
 
 MidiGate checks the firmware code it relies on and does nothing on any other pedal or firmware version. The addresses for each firmware are one row of the table `mg_fws` in `midigate.c`.
 

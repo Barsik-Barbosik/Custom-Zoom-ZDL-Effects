@@ -9,8 +9,9 @@ its own it is silent and passes the audio through. Use SndBank2 **or**
 SndBank in a patch, not both.
 
 How it works with the senders is the same as SndBank: the notes come over
-the [MIDI bus](../common/midibus/README.md) on channels 1-6 (MelodyBox 1 and
-2, SongBox 3 and 4, a second MelodyBox 5 and 6), the 8 voices are shared
+the [MIDI bus](../common/midibus/README.md) on channels 1-8 (a USB
+keyboard through MidiGate 1, SongBox 3 and 4, MelodyBox 5 and 6, a second
+MelodyBox 7 and 8), the 8 voices are shared
 (a note takes a free voice, else the oldest one), the sender sets each
 channel's sound with Program Change and its volume with CC 7, and the
 sound list (names and channels) is published as an
@@ -44,7 +45,7 @@ names on their knobs.
   `Data`.
 - **Footswitch off:** silent.
 
-Version 1.0.1. Status: works on the B1Xon
+Version 1.0.2. Status: works on the B1Xon
 1.30 (G1on family) together with SongBox, MelodyBox and DrumBox. Untested
 on the MS pedals. The file is about 31 KB (8 flash blocks).
 

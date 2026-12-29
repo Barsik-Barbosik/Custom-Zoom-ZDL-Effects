@@ -5,9 +5,10 @@
  * no knobs to play with: its 9 knobs hold stored data (the patch field
  * widths of Floppy, 13,13,13,8,8,8,8,27,8 bits) and are locked.
  *
- * It plays MIDI channels 1-6 from every sender on the bus, like a
- * multi-channel MIDI synth: MelodyBox sends its tracks on channels 1 / 2
- * (a second MelodyBox in the chain on 5 / 6), SongBox its bass / chords on
+ * It plays MIDI channels 1-8 from every sender on the bus, like a
+ * multi-channel MIDI synth: a USB keyboard through MidiGate plays channel 1,
+ * MelodyBox sends its tracks on channels 5 / 6
+ * (a second MelodyBox in the chain on 7 / 8), SongBox its bass / chords on
  * 3 / 4 (src/common/midibus/README.md). One
  * SndBank for all senders: each effect in a chain costs the OS ~3 % of a
  * call besides its own work, and a second SndBank its idle work again.
@@ -22,8 +23,8 @@
  * that ended longest ago, else the oldest held one; a note off (or note on
  * with velocity 0) ends the voice holding that channel and note. A sender
  * gone from the bus: its voices end. Program Change (sound 0..33) and CC 7
- * (level: 0..127 -> 0..19, (d2 * 155 + 512) >> 10; a sender sends (level *
- * 107) >> 4) set the channel's sound / level; without them sound 0 (JzO) at
+ * (level: 0..127 -> 0..19.2 in 1/64 steps, (d2 * 155) >> 4; SongBox and
+ * MelodyBox send (level * 107) >> 4) set the channel's sound / level; without them sound 0 (JzO) at
  * level 10. The sender keeps the settings (in its knobs or its song) and
  * sends them again now and then. Other messages are ignored.
  *
@@ -112,7 +113,7 @@
 
 #pragma CODE_SECTION(Fx_SFX_SndBank, ".audio")
 
-#define SB_MAGIC  0x53424E57u           /* "SBNW";new value on any state layout change */
+#define SB_MAGIC  0x53424E58u           /* "SBNX"; new value on any state layout change */
 #define SB_ID     ((7u << 24) | 531u)  /* own record word (SFX, FXID in build.py) */
 #define SB_WT_PARTS 2u                  /* the tables in parts: a row of one part per call keeps the peak low
                                          * (also when SndBank moves to another slot: fresh arena, rebuild) */
@@ -120,11 +121,12 @@
 #define SB_LOOK   64u                   /* calls between looks (~12 ms) */
 #define SB_LWAIT  16u                   /* looks before the shadow is taken (~190 ms) */
 #define SB_NK     9u                    /* knobs (columns 2..10) */
-#define SB_NCH    6u                    /* MIDI channels 1..6 */
+#define SB_NCH    8u                    /* MIDI channels 1..8 */
 #define SB_COL    2u                    /* knob 1's column in the slot rows */
-#define SB_LVL    10u                   /* level without CC 7 (x1) */
+#define SB_LVL    640u                  /* level without CC 7: 10 (x1), in 1/64 */
+#define SB_LVG    (0.1f / 64.0f)        /* a level in 1/64 -> gain */
 #define SB_NV     8u                    /* voices (one pool) */
-#define SB_NONE   255u                  /* no sender / no Program Change or CC 7 setting */
+#define SB_NONE   255u                  /* no Program Change */
 #define SB_QUIET  0.0001f               /* envelope below this, gate closed: the voice is silent (-80 dB) */
 #define SB_DLY    1u                    /* calls a new message waits (off the senders' note-start call) */
 #define SB_NSOUND 34u                   /* sounds: sets.py's parts without the duplicates + 8 strings + 6 electric pianos */
@@ -254,7 +256,7 @@ typedef struct {
     uint32_t clk;                       /* note ons and offs counted */
     uint32_t snd[SB_NV];                /* per voice: sound number of the last note on */
     float vt[SB_NV], vg[SB_NV];         /* per voice: the last note on's gain (velocity), the gain now */
-    uint32_t psnd[SB_NCH], plvl[SB_NCH];    /* per channel: Program Change / CC 7 setting, SB_NONE = none */
+    uint32_t psnd[SB_NCH], plvl[SB_NCH];    /* per channel: Program Change (SB_NONE = none) / level in 1/64 (CC 7, else SB_LVL) */
     uint32_t wtn;                       /* build steps done (SB_WT_STEPS: ready) */
     uint32_t ph;                        /* calls waited with new messages (SB_DLY) */
     SsVoice v[SB_NV];                   /* the voices */
@@ -494,9 +496,9 @@ void Fx_SFX_SndBank(unsigned int *ctx)
 #pragma UNROLL(1)
         for (i = 0u; i < sizeof(SbState); ++i) b[i] = 0u;
         st->lslot = own;
-        st->in.chmask = (1u << SB_NCH) - 1u;    /* channels 1..6 */
+        st->in.chmask = (1u << SB_NCH) - 1u;    /* channels 1..8 */
 #pragma UNROLL(1)
-        for (i = 0u; i < SB_NCH; ++i) st->psnd[i] = st->plvl[i] = SB_NONE;
+        for (i = 0u; i < SB_NCH; ++i) { st->psnd[i] = SB_NONE; st->plvl[i] = SB_LVL; }
         st->magic0 = SB_MAGIC;
         st->magic1 = SB_MAGIC;
         return;                         /* the clear is this call's work (worst call) */
@@ -576,7 +578,7 @@ void Fx_SFX_SndBank(unsigned int *ctx)
     }
     SB_PART(2);                         /* (probe: look: publish, lock) */
 
-    /* MIDI in, polled every call (chmask passes channels 1..4); new
+    /* MIDI in, polled every call (chmask passes channels 1..8); new
      * messages are read SB_DLY calls after they arrive: the senders start
      * their own notes in the arrival call. A note is a call late (0.18 ms);
      * the ring holds 64 bytes, a sender writes a few per call. */
@@ -607,14 +609,14 @@ void Fx_SFX_SndBank(unsigned int *ctx)
 #pragma UNROLL(1)
         while (mb_in_next(mi, &ms, &d1, &d2)) {
 #endif
-            c = ms & 15u;               /* 0..5 (chmask) */
+            c = ms & 15u;               /* 0..7 (chmask) */
             r = ms & 0xF0u;
             if (r == 0xC0u) {           /* Program Change: the channel's sound */
                 if (d1 < SB_NSOUND) st->psnd[c] = d1;
                 continue;
             }
             if (r == 0xB0u) {           /* CC 7: the channel's level */
-                if (d1 == 7u) st->plvl[c] = (d2 * 155u + 512u) >> 10;
+                if (d1 == 7u) st->plvl[c] = (d2 * 155u) >> 4;
                 continue;
             }
             k = c | mi->from << 4;      /* channel and sender */
@@ -695,7 +697,7 @@ void Fx_SFX_SndBank(unsigned int *ctx)
 #endif
             r = sb_c.snd_part[st->snd[b] < SB_NSOUND ? st->snd[b] : 0u];
             i = st->vch[b] & 7u;        /* its channel */
-            w = st->plvl[i] != SB_NONE ? st->plvl[i] : SB_LVL;
+            w = st->plvl[i];
             if (r & SB_STR) {
                 SbStr *sv = &st->str[b];
                 float *to;
@@ -708,7 +710,7 @@ void Fx_SFX_SndBank(unsigned int *ctx)
                     to = st->dbus;
                     if (dn++ == 0u)
                         for (i = 0u; i < 8u; ++i) to[i] = 0.0f;
-                    st->dlvl = sb_sgain[r] * (float)(int)w * 0.1f;
+                    st->dlvl = sb_sgain[r] * (float)(int)w * SB_LVG;
                 } else if (r == SB_SHRP) {
                     to = st->hbus;
                     if (hn++ == 0u)
@@ -719,7 +721,7 @@ void Fx_SFX_SndBank(unsigned int *ctx)
                         for (i = 0u; i < 8u; ++i) to[i] = 0.0f;
                 }
                 sb_str_run(sv, SB_DL_OF(st, b), to,
-                           r == SB_SOVD ? SB_DRIVE : sb_sgain[r] * (float)(int)w * 0.1f,
+                           r == SB_SOVD ? SB_DRIVE : sb_sgain[r] * (float)(int)w * SB_LVG,
                            st->v[b].gate > 0.0f, st->sx);
                 continue;
             }
@@ -727,7 +729,7 @@ void Fx_SFX_SndBank(unsigned int *ctx)
                 if (st->ep[b].en < SB_QUIET) continue;
                 if (!run++)
                     for (i = 0u; i < 8u; ++i) st->acc[i] = 0.0f;
-                sb_piano(st, b, r & 7u, (float)(int)w * 0.1f);
+                sb_piano(st, b, r & 7u, (float)(int)w * SB_LVG);
                 continue;
             }
             if (st->v[b].gate <= 0.0f && !st->v[b].trig && st->v[b].env < SB_QUIET)
@@ -739,7 +741,7 @@ void Fx_SFX_SndBank(unsigned int *ctx)
             id = sb_c.part_id[r];       /* record | table << 8 */
             st->vg[b] += SB_VGLIDE * (st->vt[b] - st->vg[b]);
             ss_run(&st->v[b], &st->inst[id & 255u], &st->blk[id & 255u],
-                   (float)(sb_c.part_lvl[r] * w) * (0.1f / SS_LVL_DIV) * st->vg[b], 0.0f, st->acc,
+                   (float)(sb_c.part_lvl[r] * w) * (SB_LVG / SS_LVL_DIV) * st->vg[b], 0.0f, st->acc,
                    SB_WT_OF(st) + (id >> 8) * SS_WT_ROWS, st->sf);
         }
         /* the acoustic guitars' body, also while it rings on */

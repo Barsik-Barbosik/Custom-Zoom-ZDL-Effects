@@ -18,7 +18,7 @@ from screen_image import Canvas  # noqa: E402
 from zdl_build import compile_c, encode_rle, link_common  # noqa: E402
 
 FXID = 529
-MIDIBUS = PROJECT / "src" / "common" / "midibus"
+INCLUDE = [PROJECT / "src" / "common" / d for d in ("midibus", "fxinfo", "zmenu")]
 KNOB_SLOTS = [(1, 0), (126, 0), (127, 0)]
 
 
@@ -52,9 +52,14 @@ def build(out_zdl: Path, probe: bool) -> None:
          "audio_min": 0.0, "audio_max": 1.0, "audio_default": 1.0, "getstr": "GetString_MgOnOff"},
         {"name": "PC", "type": "knob", "max": 1, "default": 1, "scale": "enum",
          "audio_min": 0.0, "audio_max": 1.0, "audio_default": 1.0, "getstr": "GetString_MgPc"},
+        # MIDI channel 1 (a USB keyboard): instrument (run-time max = the sound list's), volume
+        {"name": "Ch1", "type": "knob", "max": 126, "default": 0, "scale": "enum",
+         "audio_min": 0.0, "audio_max": 126.0, "audio_default": 0.0, "getstr": "GetString_MgSnd"},
+        {"name": "Vol1", "type": "knob", "max": 100, "default": 50, "scale": "enum",
+         "audio_min": 0.0, "audio_max": 100.0, "audio_default": 50.0},
     ]
     obj = HERE / "midigate.obj"
-    compile_c(HERE / "midigate.c", obj, include=[MIDIBUS], defines=["MG_PROBE"] if probe else [])
+    compile_c(HERE / "midigate.c", obj, include=INCLUDE, defines=["MG_PROBE"] if probe else [])
     link(LinkerConfig(
         effect_name="MidiGate",
         audio_func_name="Fx_SFX_MidiGate",
@@ -63,7 +68,7 @@ def build(out_zdl: Path, probe: bool) -> None:
         params=params_from_manifest(params),
         obj_path=obj,
         output_path=out_zdl,
-        fxid_version=b"1.14",
+        fxid_version=b"1.15",
         flags_byte=1,
         screen_image=make_screen(),
         knob_positions=[(i + 2, x, y) for i, (x, y) in enumerate(KNOB_SLOTS)],

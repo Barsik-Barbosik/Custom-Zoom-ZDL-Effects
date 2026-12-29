@@ -2,7 +2,7 @@
  * SndBank 2 (size probe): SndBank with a bank of 127 sounds (GM programs,
  * instruments/gm.py, and own voices, own.py; order.py) on its own engine copy (engine2.c: SongBox's
  * wavetable voice + pitch envelope, FM / ring mod, noise). Everything else
- * is SndBank's (sndbank.c: MIDI in channels 1-6 from every sender, 8 shared
+ * is SndBank's (sndbank.c: MIDI in channels 1-8 from every sender, 8 shared
  * voices, 9 locked storage knobs "Data", the sound list as an info block).
  * Differences: the sound (Program Change 0..SS_NSND - 1) picks a record, a
  * wavetable and a level directly (sndbank2_instr.h, gen.py); all wavetables
@@ -39,7 +39,7 @@
 
 #pragma CODE_SECTION(Fx_SFX_SndBank2, ".audio")
 
-#define SB_MAGIC  0x53423249u           /* "SB2I"; new value on any state layout change */
+#define SB_MAGIC  0x5342324Au           /* "SB2J"; new value on any state layout change */
 #define SB_ID     ((7u << 24) | 532u)  /* own record word (SFX, FXID in build.py) */
 #define SB_WT_STEP 1u                   /* wavetable rows per call (SongBox: SS_WT_STEP 3, ~4,000 cycles, in its
                                          * count-in); 1 keeps the peak low when SndBank moves to another slot
@@ -47,7 +47,7 @@
 #define SB_LOOK   64u                   /* calls between looks (~12 ms) */
 #define SB_LWAIT  16u                   /* looks before the shadow is taken (~190 ms) */
 #define SB_NK     9u                    /* knobs (columns 2..10) */
-#define SB_NCH    6u                    /* MIDI channels 1..6 */
+#define SB_NCH    8u                    /* MIDI channels 1..8 */
 #define SB_COL    2u                    /* knob 1's column in the slot rows */
 #define SB_LVL    640u                  /* channel level without CC 7: x1 (levels in 1/640) */
 #define SB_CC_G0  (640.0f * 0.13466f)   /* CC 7 -> level: 640 x 0.9 x 10^((cc - 66) / 80), i.e. 0.25 dB per step: */
@@ -336,7 +336,7 @@ void Fx_SFX_SndBank2(unsigned int *ctx)
 #pragma UNROLL(1)
         for (i = 0u; i < sizeof(SbState); ++i) b[i] = 0u;
         st->lslot = own;
-        st->in.chmask = (1u << SB_NCH) - 1u;    /* channels 1..6 */
+        st->in.chmask = (1u << SB_NCH) - 1u;    /* channels 1..8 */
 #pragma UNROLL(1)
         for (i = 0u; i < SB_NCH; ++i) { st->psnd[i] = SB_NONE; st->plvl[i] = SB_LVL; }
         st->magic0 = SB_MAGIC;
@@ -411,7 +411,7 @@ void Fx_SFX_SndBank2(unsigned int *ctx)
     }
     SB_PART(2);                         /* (probe: look: publish, lock) */
 
-    /* MIDI in, polled every call (chmask passes channels 1..4); new
+    /* MIDI in, polled every call (chmask passes channels 1..8); new
      * messages are read SB_DLY calls after they arrive: the senders start
      * their own notes in the arrival call. A note is a call late (0.18 ms);
      * the ring holds 64 bytes, a sender writes a few per call. */
@@ -475,7 +475,7 @@ void Fx_SFX_SndBank2(unsigned int *ctx)
                 started = 1u;
             }
             st->qh++;
-            c = ms & 15u;               /* 0..5 (chmask) */
+            c = ms & 15u;               /* 0..7 (chmask) */
             r = ms & 0xF0u;
             if (r == 0xC0u) {           /* Program Change: the channel's sound */
                 if (d1 < SS_NSND) st->psnd[c] = d1;

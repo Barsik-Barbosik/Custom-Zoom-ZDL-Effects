@@ -206,7 +206,7 @@ ZM_EXPAND_PRAGMA(FUNC_INTERRUPT_THRESHOLD(SS_AUDIO_FUNC, 1))
 /* One voice: a note's step and gate (in 16ths, counts down); the own
  * voice's level, its target, low-pass and phase. */
 #define SS_VB 3u                        /* vk[SS_VB] = the bass voice */
-#define SS_CH0 2u                       /* MIDI bus channels: c 0 / 1 (bass / keys) = channel 3 / 4 (MelodyBox: 1, 2);
+#define SS_CH0 2u                       /* MIDI bus channels: c 0 / 1 (bass / keys) = channel 3 / 4 (MelodyBox: 5, 6);
                                          * bch: the source's CHANNELS item >> SS_CH0 */
 typedef struct {
     float inc, env, tgt, lp, gate;

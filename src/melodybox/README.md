@@ -4,7 +4,7 @@
 
 MelodyBox (`MeloBox`) plays two tracks of notes (for example a melody
 and a bass line) through SndBank (`src/sndbank/`), the sound source, on MIDI
-channels 1 and 2 (one SndBank in the patch plays every sender).
+channels 5 and 6 (one SndBank in the patch plays every sender).
 Without SndBank, MelodyBox plays both tracks itself with a simple
 built-in voice each (a soft sawtooth synth, about as loud as SndBank's FgB);
 SOUND1 / SOUND2 then show `Saw` (sound) and VOL1 / VOL2 set only its volume (the chosen
@@ -74,14 +74,16 @@ The pedal's three knobs show only a small part of the whole editor:
   `MelodyBox | SndBank | MelodyBox | Floppy | DrumBox`): the first one in
   the chain leads and the second plays the same step with the first's
   tempo, starting and stopping with it (its own footswitch only mutes it).
-  The second one plays on MIDI channels 5 and 6 of SndBank, a third one
-  uses its own voices. Only the first drives DrumBox. With a SongBox that
+  The second one plays on MIDI channels 7 and 8 of SndBank, a third one
+  uses its own voices. (Before 1.13: channels 1 and 2,
+  and 5 and 6; if you record them in a DAW through MidiGate, change the
+  track channels. The second one needs SndBank 1.13 or SndBank2 1.02.) Only the first drives DrumBox. With a SongBox that
   has a song, both follow SongBox.
 - **Knobs 4-9 hold stored data** (the start of the saved melody) and
   are locked: a turn springs back. Each is named `Data` and shows
   `Data`.
 
-Version 1.12.0. Status: the step editor, both tracks, the settings, playback over SndBank
+Version 1.13.0. Status: the step editor, both tracks, the settings, playback over SndBank
 and the own voices, saving / loading with the patch, DrumBox following
 and following SongBox work on the B1Xon 1.30 (G1on family). Untested on the MS pedals.
 

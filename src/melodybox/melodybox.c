@@ -69,7 +69,7 @@
  * firmware's global BPM, 120 if unknown). A note goes as a note on (pitch
  * p = MIDI MB_BASE + p, velocity MB_VEL) over the MIDI bus (midibus.h) to
  * a sound source in the chain (SndBank), track 1 on MIDI
- * channel 1, track 2 on channel 2 (one voice each; a new note's note on
+ * channel 5, track 2 on channel 6 (one voice each; a new note's note on
  * follows the held note's note off), a note off at MB_GATE of its last
  * step (holds after it make it longer); a rest is silent. The port block
  * is the arena's last MB_PORT bytes, the own info block below it (the
@@ -94,7 +94,7 @@
  * A MelodyBox before us in the chain leads in the same way (no SongBox clock):
  * we play its step (its clock word ck in its state, read every call, found in
  * mb_drums), its Tempo and PLAY;
- * only the first one drives DrumBox. The second one plays MIDI channels 5-6
+ * only the first one drives DrumBox. The second one plays MIDI channels 7-8
  * (st->choff), a third its own voices.
  *
  * Own voices: with no sound source playing its channel (or an unknown
@@ -278,7 +278,7 @@ typedef struct {
     float    ph;                        /* position in the step, 0..1 */
     uint32_t fw, bch;                   /* at the step start: zm_fw_ok(), channels a sound source plays (srcch >> choff) */
     uint32_t ck;                        /* our clock word for a follower: MB_SB_SYNC, + PLAY, step, Tempo at a step start */
-    uint32_t choff;                     /* MIDI channel offset: 0 first MelodyBox in the chain, 4 second, 8 later (own voices) */
+    uint32_t choff;                     /* MIDI channel offset: 4 first MelodyBox in the chain, 6 second, 8 later (own voices) */
     uint32_t mnote[MB_NTRK], on[MB_NTRK];   /* per track: MIDI note sent last, a note is on */
     uint32_t psent[MB_NTRK];            /* per track: SOUND sent as Program Change + CC 7 (~0: send) */
     uint32_t vph[MB_NTRK], vinc[MB_NTRK], vgate[MB_NTRK];  /* own voice per track: phase, step per sample, note held */
@@ -842,7 +842,7 @@ static void mb_done(volatile MbState *st, const ZmFw *t, uint32_t me)
  * slot s on this call (the slots on calls in a row before the poll: one
  * block's cold reads per call), its bits updated in place. Sound sources:
  * the channels their channels items say they play -> st->chs[s], st->srcch
- * (all slots; ours: 1, 2); the first slot's sounds item ->
+ * (all slots; ours: 5, 6); the first slot's sounds item ->
  * st->src, st->snm (st->sns: its slot + 1; none: src 0). A list change while
  * MENU shows a SOUND: knob 3 jumps to its value (its range changed) and
  * the screen is redrawn. Storage: a DATA item of the 9 knobs at the field
@@ -1053,12 +1053,12 @@ static void mb_drums(volatile MbState *st, const ZmFw *t, uint32_t me, uint32_t 
     st->sbslot = sb;
     /* the first one leads (we follow its clock word ck, its state found as ours
      * from its area descriptor, magic checked at every read); our rank sets
-     * the MIDI channels: 1-2 first, 5-6 second, later ones own voices */
+     * the MIDI channels: 5-6 first, 7-8 second, later ones own voices */
     s = _lmbd(1u, _bitr(mk));            /* its slot (32: none) */
     if (mk) a = MBX_AREA_END(d3 - 12u * me + 12u * s);     /* (its record is a MelodyBox: the descriptor exists) */
     st->lead = mk ? s + 1u : 0u;
     st->lst = mk ? (a - FI_TOP - FI_AREA - (uint32_t)sizeof(MbState)) & ~63u : 0u;
-    st->choff = mk ? ((mk & (mk - 1u)) ? 8u : 4u) : 0u;
+    st->choff = mk ? ((mk & (mk - 1u)) ? 8u : 6u) : 4u;   /* (channel 1: a USB keyboard's, MidiGate) */
     if (mk) {                           /* a follower leaves DrumBox to the leader */
         if (st->dslot != MB_NOSLOT) {
             mb_dback(t, st->dslot);

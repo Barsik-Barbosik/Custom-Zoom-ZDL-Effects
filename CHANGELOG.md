@@ -1,5 +1,69 @@
 # Changelog
 
+## release-2026-12-29: MidiGate 1.15, SndBank 1.13.0, SndBank2 1.0.2, MelodyBox 1.13.0
+
+MidiGate, both sound banks and MelodyBox (the other effects of the earlier
+releases are unchanged). ZDL headers: MidiGate `1.15`, SndBank `1.13`,
+SndBank2 `1.02`, MelodyBox `1.13`; effect ids as before.
+
+| File | Size | Flash blocks | DSP cost | sha256 |
+|---|---|---|---|---|
+| `MidiGate.ZDL` | 16,331 B | 4 | 8 | `2073dccfce01c0c3b9aad59df83865d40bd44ef1ca9730c8b8342fe08ad96273` |
+| `SndBank.ZDL` | 28,723 B | 8 | 24 | `29938cf9029a93e0e1e3cd8a1ab89ce5ab8b12c26e70765b2d8157d70d234f82` |
+| `SndBank2.ZDL` | 31,419 B | 8 | 40 | `20fd01085a00365333297c3827bf62302a8e107389b93fbcc790cf8be4df29e4` |
+| `MeloBox.ZDL` | 32,582 B | 8 | 25 | `78101fb7ad7866cb604c5d090cd4a7e0420e2fccd26e5fc133b5fa21be15d269` |
+
+**Update these effects together.** MelodyBox moved to other MIDI channels, and
+an older MelodyBox would keep setting its own sound on the keyboard's channel.
+SongBox 1.19.0 stays as it is.
+
+| MIDI channel | Used by |
+|---|---|
+| 1 | a USB keyboard through MidiGate |
+| 2 | free |
+| 3, 4 | SongBox |
+| 5, 6 | MelodyBox (was 1, 2) |
+| 7, 8 | a second MelodyBox (was 5, 6) |
+
+Tested on the B1Xon 1.30: a keyboard over USB with MidiGate + SndBank, the
+smallest chain for MIDI in. The other changes were tested only in an emulator
+running the firmware of the MS pedals. Untested on real MS pedals.
+
+### MidiGate 1.15 (the last release was 0.11)
+
+- **Choose the keyboard's sound on the pedal:** the new knob Ch1 sets the
+  instrument of MIDI channel 1 by name, from the list of the SndBank or
+  SndBank2 in the patch (`---` without one). Vol1 sets its volume (0-100, 50 =
+  about the normal volume). Key velocity works as before.
+- A program button or volume control on the keyboard takes over until the knob
+  is turned or the patch is loaded again.
+- **MS pedals:** supports the MS-70CDR 2.10, MS-50G 3.10 and MS-60B 2.10 on the
+  stock firmware. Notes in and out, the PC knob, Ch1 and Vol1 passed in the
+  emulator; untested on a real MS pedal. Together with MIDISTOMP it is untested
+  and may conflict with its MIDI routing.
+- Needs 4 flash blocks (was 3).
+- **Patches saved with 0.11** may load with Vol1 at 0, which is silent: set
+  Vol1 and save the patch once.
+
+### SndBank 1.13.0
+
+- Plays MIDI channels 1-8 (was 1-6).
+- The channel volume (CC 7) has fine steps instead of 20. SongBox and MelodyBox
+  sound as loud as before.
+
+### SndBank2 1.0.2
+
+- Plays MIDI channels 1-8 (was 1-6).
+
+### MelodyBox 1.13.0
+
+- Plays on MIDI channels 5 and 6, a second MelodyBox on 7 and 8, so channel 1
+  is free for a keyboard. If you record MelodyBox in a DAW through MidiGate,
+  change the channels of your tracks.
+- A second MelodyBox needs SndBank 1.13.0 or SndBank2 1.0.2; with an older bank
+  it uses its own simple voices.
+- Saved melodies stay as they are.
+
 ## release-2026-12-28 (second): SndBank 1.12.0, MidiGate 0.11
 
 SndBank and MidiGate only (the other effects of the earlier releases are unchanged).

@@ -7,9 +7,11 @@ it. Put one SndBank anywhere in the same patch; it finds its notes by
 itself. On its own it is silent and passes the audio through.
 
 The notes come over the [MIDI bus](../common/midibus/README.md). SndBank
-works like a multi-channel MIDI synth: it plays channels 1-6 from every
-sender, and each sending effect keeps to its own channels (MelodyBox 1
-and 2, SongBox 3 and 4, a second MelodyBox 5 and 6). One SndBank serves all of them, e.g.
+works like a multi-channel MIDI synth: it plays channels 1-8 from every
+sender, and each sending effect keeps to its own channels (SongBox 3
+and 4, MelodyBox 5 and 6, a second MelodyBox 7 and 8). Channel 1 is for a
+USB keyboard through [MidiGate](../midigate/README.md), whose Ch1 and Vol1
+knobs set its sound and volume. One SndBank serves all of them, e.g.
 `SongBox | Floppy | MelodyBox | SndBank | DrumBox`: every effect in a
 chain costs the pedal some DSP time of its own, and a second SndBank made
 that patch crackle. Its 8 voices are shared: a repeated note goes back to
@@ -89,7 +91,7 @@ A song or melody stores the number, so one saved with an older SndBank plays
 other sounds: pick them again and save the patch. It needs SongBox 1.19.0 and
 MelodyBox 1.12.0 or newer.
 
-Version 1.12.0. Status: the sounds and the key velocity work on the B1Xon 1.30
+Version 1.13.0. Status: the sounds and the key velocity work on the B1Xon 1.30
 (G1on family), with the notes over the MIDI bus from MelodyBox and SongBox or
 from a keyboard over MidiGate. A heavy patch can still crackle now and then:
 the electric pianos ReP to Drt need more DSP time than the other sounds, Phs
@@ -101,7 +103,7 @@ on the MS pedals.
 
 | File | Purpose |
 |---|---|
-| `sndbank.c` | Audio function `Fx_SFX_SndBank`: MIDI in (channels 1-6, every sender), 8 shared voices, knob lock |
+| `sndbank.c` | Audio function `Fx_SFX_SndBank`: MIDI in (channels 1-8, every sender), 8 shared voices, knob lock |
 | `instruments/` | The wavetable engine: `engine.c` (a wavetable voice driven by a record, `SsInst` in `engine.h`) and its Python mirror `engine.py`; one file per sound, named as on the knob (`JzO.py`, `Ree.py`, `FgB.py`, …), with its record and wavetable harmonics (`Kal` plays on `Mar`'s table, `Plk` on `Syn`'s); `pbass_model.py` = the string model of the basses `FgB`, `WmB` and `RdB`; `inst_lib.h` C helper |
 | `sets.py` | Which instruments are built in (`"record:table"` pairs one file's record with another's wavetable) → `sndbank_instr.h` |
 | `inst_lib.py` | Helpers shared by the instrument models (sine, decay coefficients, voice) |

@@ -7,7 +7,7 @@
   python -B src/sndbank/build.py --cpuparts --out P    # the call's 8 parts in its own row, knobs 1-8 (SB_PART)
 
 SndBank plays the notes MelodyBox and SongBox send over the MIDI bus
-(src/common/midibus/midibus.h, channels 1-6) with a wavetable engine
+(src/common/midibus/midibus.h, channels 1-8) with a wavetable engine
 (instruments/) and a string model (strvoice.h); sound / level by Program
 Change / CC 7. Before compiling it regenerates sndbank_instr.h (sets.py +
 instruments/: the engine's tables). Its 9 knobs hold the sender's stored data at the Floppy
@@ -83,7 +83,7 @@ def build(out_zdl: Path, cpuprobe: bool = False, cpuparts: bool = False, chain: 
         params=params_from_manifest(params),
         obj_path=obj,
         output_path=out_zdl,
-        fxid_version=b"1.12",
+        fxid_version=b"1.13",
         flags_byte=1,
         screen_image=make_screen(),
         # no firmware knobs on the picture: own blank 1x1 knob graphic (11 frames)
