@@ -1,5 +1,36 @@
 # Changelog
 
+## release-2026-12-29 (second): ZoomCraft 0.05 (beta)
+
+ZoomCraft only, its first release (the other effects of the earlier releases are
+unchanged). ZDL header `0.05`, effect id SFX 541.
+
+| File | Size | Flash blocks | DSP cost | sha256 |
+|---|---|---|---|---|
+| `ZoomCrft.ZDL` | 27,943 B | 7 | 20 | `b3dbfa3232ab7743dee2af37169287403b24fde2c9bd7219f704dff840cc23e1` |
+
+**Beta:** this is not the final game. Things may still change, and there may be
+bugs.
+
+**Works on the G1on family only** (G1on, G1Xon, B1on, B1Xon); tested on a B1Xon 1.30
+so far. Don't install it on an MS pedal
+(MS-70CDR, MS-50G, MS-60B): the game can't be started there, and in an emulated
+MS-70CDR (stock 2.10) its constant redrawing locked the effect type, cursor and
+MENU buttons.
+
+### ZoomCraft 0.05
+
+- **A 3D block world on the pedal's screen,** played with the pedal's own
+  buttons: walk, jump, swim, dig blocks and build. No inventory and no crafting:
+  every block is always there to place.
+- **World:** 64 x 64 blocks, 24 high, with hills, caves, lakes and trees. The
+  Seed knob picks it: Rnd = a new world each time, 1-99 = always the same one.
+- **Knobs:** Item (the block to place), Seed, Level (sound volume).
+- **Your changes to the world are not saved:** a patch change or power cycle
+  loses them.
+- The guitar is muted while the effect is on.
+- Buttons and details: `src/zoomcraft/README.md`.
+
 ## release-2026-12-29: MidiGate 1.15, SndBank 1.13.0, SndBank2 1.0.2, MelodyBox 1.13.0
 
 MidiGate, both sound banks and MelodyBox (the other effects of the earlier

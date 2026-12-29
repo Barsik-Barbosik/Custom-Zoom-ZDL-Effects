@@ -6,7 +6,8 @@ A falling-block game on the pedal's screen, played with the guitar. Move
 and turn four-cell pieces as they fall into the well; a full row clears.
 Uses the [gamepad](../common/gamepad/README.md) library.
 
-Status: version 1.12; works on a B1Xon (untested on other pedals). SFX, effect id 540.
+Status: version 1.12; works on a B1Xon; also plays in an
+emulator running the MS-70CDR 2.10 firmware (untested on other real pedals). SFX, effect id 540.
 
 ## How to play
 
@@ -26,7 +27,9 @@ Status: version 1.12; works on a B1Xon (untested on other pedals). SFX, effect i
    (LEFT, RIGHT, DOWN as above, UP = turn / start); the pitch tracker is off and
    the OS ignores those buttons while the game is on screen. HOME and MENU still
    leave. Works on a B1Xon; the same switch is built in for the MS-70CDR, MS-50G
-   and MS-60B, but **Ctrl: Pedal is untested on MS pedals**.
+   and MS-60B. In an emulated MS-70CDR (stock 2.10) UP, DOWN and LEFT play (RIGHT not tried) and pressing
+   knob 1 (MENU) leaves; **untested on a real MS pedal**, and on the MS-50G and
+   MS-60B not even in the emulator.
 3. Holding the Left or Right note repeats the move (after 0.3 s, 5 moves a
    second). Mute the strings between notes; playing the same note again is a
    new press.
@@ -56,7 +59,7 @@ knob pages.
 
 | Knob | Values | Does |
 |---|---|---|
-| Ctrl | Notes, Pedal | Notes (default): the guitar plays. Pedal: the pedal's arrow buttons play and the guitar is not listened to (untested on MS pedals). |
+| Ctrl | Notes, Pedal | Notes (default): the guitar plays. Pedal: the pedal's arrow buttons play and the guitar is not listened to (MS pedals: emulator only, see above). |
 | Left, Right, Down, Turn | E1..G6, "--" | Each button's note. Turn the knob to pick a note, or turn it and then play the note (within ~4 s, held ~0.3 s): the game learns it and the knob jumps to it. |
 | Level | Off, 1..10 | Volume of the game sounds, the tune, the bass and the drums |
 | Input | Play, Mute | Mute (default): the guitar is muted, only the game sounds and the music play. Play: they are added to the guitar. |

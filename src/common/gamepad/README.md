@@ -16,7 +16,7 @@ Status: the guitar and the screen work on a B1Xon; the pedal's buttons
 | `gp_pitch.h` | Pitch tracker: the note being played (MIDI number with fraction), whether one is played, the level |
 | `gp_map.h` | Bindings note → button (LEFT, RIGHT, A, B by default; define `GP_NBIND` up to 6 for UP / DOWN), learning a note, note names |
 | `gp_keys.h` | The pedal's own buttons (arrows, and with `GPK_CODE 1` ENTER, HOME, MENU, RHYTHM+LOOPER) as game buttons: the OS is stopped from acting on them while the game shows, the state is read from the OS button mask. Arrows proven on the B1Xon (first user ZoomTris); the MS-70CDR / MS-50G / MS-60B tables (`GPK_MS 1`) come from the firmware images only and are untested on a pedal; ENTER, HOME, MENU and RHYTHM+LOOPER are G1on only |
-| `gp_screen.h` | A live picture on the effect's screen (~30 frames/s) |
+| `gp_screen.h` | A live picture on the effect's screen (~30 frames/s). **MS pedals:** constant redrawing at this rate locks the pedal's buttons, see "MS pedals" below |
 | `gp_draw.h` | Clear, fills, boxes, a 3x5 font, numbers |
 
 ## Use
@@ -93,7 +93,7 @@ word 5) is pointed at it and a redraw is woken.
 - **Frame:** 128x64, 8 row blocks x 128 columns, bit 0 on top, set bit =
   dark.
 - **Firmware:** uses zmenu's table (`zm_fws`). Hardware-tested on the G1on
-  family; the MS rows are untested.
+  family; the MS-70CDR row works in an emulator, the other MS rows are untested.
 - **G1on family:** the picture shows on the logo page only.
   - On a knob page the OS calls the effect's knob-text callbacks. The effect
     counts those calls in its one global; calls seen lately mean a knob page
@@ -121,3 +121,21 @@ word 5) is pointed at it and a redraw is woken.
 - Pitch tracker: Choral, `zoom-ms-zdl-effects-pack`, MIT, Luca Matturro.
 - Screen publishing: `zvis.h`, `ZoomMultistompZDL_themanro`, MIT, Roman
   Rusinov.
+
+## MS pedals: don't redraw all the time
+
+On the MS-70CDR (stock 2.10, in an emulator) a screen that is redrawn all the
+time keeps the OS from reading the buttons: the picture moves, but the effect
+type, cursor and MENU buttons do nothing.
+
+| Case | Buttons |
+|---|---|
+| ZoomTris (up to ~30 frames/s, a frame only when something changed) | work |
+| ZoomCraft (~50 frames/s, all the time, also on its title screen) | locked |
+| ZoomCraft slowed to ~5 frames/s | work |
+
+So on MS pedals submit a frame only when the picture changed, or stay near 5
+frames/s (rates between 5 and 30 were not tried). To slow it down raise `GP_GAP`
+**and** `GP_KP_GAP`: the counter stops at `GP_KP_GAP` (736), so with a larger
+`GP_GAP` alone no frame is ever shown. The B1Xon has no such problem. None of
+this was tried on a real MS pedal.

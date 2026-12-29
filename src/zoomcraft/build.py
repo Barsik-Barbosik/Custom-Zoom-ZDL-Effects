@@ -1,4 +1,4 @@
-"""Build ZoomCrft.ZDL (ZoomCraft): a 3D block world played with the pedal buttons (SFX 529).
+"""Build ZoomCrft.ZDL (ZoomCraft): a 3D block world played with the pedal buttons (SFX 541).
 
   python -B src/zoomcraft/build.py --out P          # P = scratchpad until a release
   python -B src/zoomcraft/build.py --nop --out P    # knobs and cover only, the audio call is a NOP
@@ -22,21 +22,16 @@ PROJECT = HERE.parent.parent                            # Custom-Zoom-ZDL/
 sys.path.insert(0, str(PROJECT / "build"))            # linker, screen_image, zdl_build
 
 import textures  # noqa: E402
+import screen  # noqa: E402
 from screen_image import Canvas  # noqa: E402
 from zdl_build import compile_c, encode_rle, link_common  # noqa: E402
 
-FXID = 529
+FXID = 541
 NAME = "ZoomCrft"                                      # a probe build can take another name and id (--pal14)
 ZMENU = PROJECT / "src" / "common" / "zmenu"
 GAMEPAD = PROJECT / "src" / "common" / "gamepad"
 KNOB_SLOTS = [(1, 0), (126, 0), (127, 0)]                # blank 1x1 knobs, outside the frame
 SPACE = 3      # --opt_for_space: loops pipeline only as SPLOOP (interruptible)
-
-FONT = {                                                # mirrors gp_font (3x5, bit 2 = left)
-    "B": (6, 5, 6, 5, 6), "L": (4, 4, 4, 4, 7), "O": (2, 5, 5, 5, 2), "K": (5, 5, 6, 5, 5),
-    "A": (2, 5, 7, 5, 5), "N": (6, 5, 5, 5, 5), "D": (6, 5, 5, 5, 6),
-    "Z": (7, 1, 2, 4, 7), "M": (5, 7, 7, 5, 5), "C": (3, 4, 4, 4, 3), "R": (6, 5, 6, 5, 5), "F": (7, 4, 6, 4, 4), "T": (7, 2, 2, 2, 2),
-}
 
 
 def make_bars_cover() -> bytes:
@@ -56,33 +51,16 @@ def make_bars_cover() -> bytes:
 
 
 def make_screen() -> bytes:
-    """Static cover = the title screen (bk_draw_title): light dots, a dark
-    band with the name in light 3x3-pixel letters, a framed box below."""
+    """Static cover = screen.png; the game decodes it for the live title too (bk_draw_title)."""
     c = Canvas()
-    for y in range(64):                                 # dots 0x00440011
-        for x in range(0, 128, 2):
-            if y % 4 == (0 if x % 4 == 0 else 2):
-                c.px(x, y)
-    for y in range(8, 28):
-        c.hline(0, 127, y)
-    for i, ch in enumerate("ZOOMCRAFT"):
-        x0 = 12 + 12 * i
-        for r, row in enumerate(FONT[ch]):
-            for q in range(3):
-                if row >> (2 - q) & 1:
-                    for y in range(10 + 3 * r, 13 + 3 * r):
-                        c.hline(x0 + 3 * q, x0 + 3 * q + 2, y, 0)
-    x0, y0, x1, y1 = 18, 36, 109, 50                    # bk_panel
-    for y in range(y0, y1 + 1):
-        c.hline(x0, x1, y, 0)
-    c.hline(x0 + 1, x1 - 1, y0)
-    c.hline(x0 + 1, x1 - 1, y1)
-    c.vline(x0, y0 + 1, y1 - 1)
-    c.vline(x1, y0 + 1, y1 - 1)
-    c.draw_text("PRESS ENTER", 42, 41)
+    for y, row in enumerate(screen.load(screen.SCREEN, c.W, c.H)):
+        for x, v in enumerate(row):
+            c.px(x, y, v)
     for x, y in KNOB_SLOTS:                             # blank knobs: light (the game clears them too)
         for z in range(8):
-            c.pixels[y + z][x] = 0
+            if c.pixels[y + z][x]:
+                print(f"  screen.png: pixel {x},{y + z} is in a blank knob's column: made light")
+                c.pixels[y + z][x] = 0
     return encode_rle(c)
 
 
@@ -103,6 +81,7 @@ def build(out_zdl: Path, nop: bool = False, defines: tuple = ()) -> None:
     if probe_bars:
         params = [knob("Mode", 10, "GetString_BkSnd", 0)]   # Off = the cycle, 1 = frame 0 only
     textures.write_header()                             # textures.png -> zoomcraft_tex.h
+    screen.write_header()                               # screen_wait.png -> zoomcraft_wait.h
     src = HERE / "zoomcraft.c"
     obj = HERE / "zoomcraft.obj"
     if NAME != "ZoomCrft":                              # same code under another effect name: a copy with the names changed
@@ -110,7 +89,7 @@ def build(out_zdl: Path, nop: bool = False, defines: tuple = ()) -> None:
         obj = HERE / "zoomcraft_probe.obj"
         src.write_bytes(
             (HERE / "zoomcraft.c").read_bytes().decode("latin-1").replace("ZoomCrft", NAME).encode("latin-1"))
-    if FXID != 529:                                     # probe builds under another id: the slot check must match
+    if FXID != 541:                                     # probe builds under another id: the slot check must match
         defines += (f"BK_FXID={FXID}u",)
     compile_c(src, obj, include=[ZMENU, GAMEPAD], space=SPACE, defines=list(defines))
     if src.name == "zoomcraft_probe.c":

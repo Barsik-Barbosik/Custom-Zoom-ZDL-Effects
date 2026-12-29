@@ -1,5 +1,5 @@
 /* ZoomCraft (effect name ZoomCrft): a 3D block world on the effect's screen, played with the pedal's buttons
- * (SFX 529, gamepad library: src/common/gamepad).
+ * (SFX 541, gamepad library: src/common/gamepad).
  *
  * World: 64 x 64 blocks, 24 high: hills, stone with ore below, caves, lakes
  * up to the sea level, sand around them, trees. Made when the effect loads
@@ -64,12 +64,12 @@ extern unsigned int _Fx_SFX_ZoomCrft_Pic[];
 #define BK_PAL      0                   /* 1: palette probe, one bar per picked colour, more dots = darker (build.py --pal14) */
 #endif
 #if BK_PAL
-#define BK_MAGIC    0x424B4143u
+#define BK_MAGIC    0x424B4144u
 #else
-#define BK_MAGIC    0x424B4138u
-#endif         /* "BKA8"; new value on any state layout change */
+#define BK_MAGIC    0x424B4139u
+#endif         /* "BKA9"; new value on any state layout change */
 #ifndef BK_FXID
-#define BK_FXID     529u
+#define BK_FXID     541u
 #endif
 #define BK_ID       ((7u << 24) | BK_FXID)  /* own slot record word +4 */
 #define BK_TOP_FREE 512u                /* arena end kept free (midibus port, fxinfo block) */
@@ -147,7 +147,7 @@ typedef struct {
     uint32_t magic0;
     uint32_t fwc, fwx;                  /* OS (ZM_FW_*, 0 unknown), inverted copy */
     uint32_t press;                     /* buttons (GPK_*) pressed since the last game tick */
-    uint32_t step;                      /* drawing step (title screen) */
+    uint32_t step, topos, tdpos;        /* title screen: drawing step, cover decoder (frame byte, RLE byte) */
     uint32_t mode;
     uint32_t seed, gen, sk;             /* world seed, generation step, Seed knob as last seen (+1) */
     uint32_t calls;                     /* calls since the last tick (shown, on) */
@@ -196,6 +196,7 @@ static volatile uint32_t bk_tcalls = 0;
  * a texture fades to when a texel is under a pixel). */
 typedef struct { uint8_t sp, tp, ms, mt; } BkTex;
 #include "zoomcraft_tex.h"
+#include "zoomcraft_wait.h"
 #if BK_P14
 #include "zoomcraft_p14.h"
 #endif
@@ -1186,42 +1187,31 @@ static void bk_draw_hud(BkState *st)
 #endif
 }
 
-/* Title (READY): dots, a dark band with the name in big light letters, a
- * box with the start key. 5 steps; 1 when done. */
+/* Title (READY): the static cover (screen.png) decoded into the frame, 512
+ * frame bytes a step (its RLE: a byte, or a pair of equal bytes and the extra
+ * repeats); other box text while the world is made. 2 steps; 1 when done. */
 #pragma FUNC_CANNOT_INLINE(bk_draw_title)
 #pragma CODE_SECTION(bk_draw_title, ".text")
 static uint32_t bk_draw_title(BkState *st)
 {
-    static const char nm[10] = "ZOOMCRAFT";
-    GpScreen *s = &st->scr;
-    volatile uint32_t *w = (volatile uint32_t *)s->frame;
-    uint32_t i, g;
-    int32_t x, r, q;
-    if (st->step == 0u) {
+    volatile uint8_t *f = st->scr.frame;
+    const volatile uint8_t *in = (const volatile uint8_t *)_Fx_SFX_ZoomCrft_Pic;
+    uint32_t o = 0u, d = 0u, lim = 512u, b, n;
+    if (st->step != 0u) { o = st->topos; d = st->tdpos; lim = 1024u; }   /* a run may cross 512: never aim past 1024 */
+    _Pragma("UNROLL(1)")
+    while (o < lim) {
+        b = in[d++];
+        n = 1u;
+        if (in[d] == b) { n = (uint32_t)in[d + 1u] + 2u; d += 2u; }
         _Pragma("UNROLL(1)")
-        for (i = 0u; i < 256u; i++) w[i] = 0x00440011u;          /* light dots */
-        bk_fill(s, 0, 8, GP_W - 1, 27, 1);
-        return 0u;
+        while (n-- && o < 1024u) f[o++] = (uint8_t)b;
     }
-    if (st->step <= 3u) {               /* 4 letters a step, each pixel 3x3 */
-        _Pragma("UNROLL(1)")
-        for (i = 4u * st->step - 4u; i < 4u * st->step && i < 9u; i++) {
-            g = gp_font[(uint32_t)(nm[i] - 'A') + 10u];
-            x = 12 + 12 * (int32_t)i;
-            _Pragma("UNROLL(1)")
-            for (r = 0; r < 5; r++)
-                _Pragma("UNROLL(1)")
-                for (q = 0; q < 3; q++)
-                    if (g >> (14 - 3 * r - q) & 1u)
-                        bk_fill(s, x + 3 * q, 10 + 3 * r, x + 3 * q + 2, 12 + 3 * r, 0);
-        }
-        return 0u;
-    }
-    bk_panel(s, 18, 36, 109, 50);
+    st->topos = o;
+    st->tdpos = d;
+    if (st->step == 0u) return 0u;
     if (st->gen < BK_GEN_END) {
-        bk_str(s, 40, 41, "MAKING WORLD", 1);
-    } else {
-        bk_str(s, 42, 41, "PRESS ENTER", 1);
+        _Pragma("UNROLL(1)")
+        for (n = 0u; n < BK_WAIT_N; n++) f[BK_WAIT_AT + n] = bk_wait[n];
     }
     return 1u;
 }
