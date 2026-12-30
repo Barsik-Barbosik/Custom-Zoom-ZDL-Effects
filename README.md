@@ -88,6 +88,7 @@ Each effect has its own `build.py`; see its README for the commands.
 | Path | What |
 |---|---|
 | `src/drumbox/` | DrumBox: DSP (`drumbox.c`), beats and fills (`patterns/patterns.json`), kits (`kits.py`), drums (`drums/`), build and preview scripts |
+| `src/drumbox2/` | DrumBox 2: DrumBox with its drums in a file (`drumbox2.c`), file loader (`drumfile.h`), drum file packer (`drumset.py`), build script |
 | `src/songbox/` | SongBox: DSP (`songbox.c`), patterns (`patterns/patterns.json`), song packer (`packer/`) |
 | `src/floppy/` | Floppy: the storage effect that saves zmenu effects' data in the patch |
 | `src/autoknob/` | AutoKnob: DSP and knob driver (`autoknob.c`), build script |

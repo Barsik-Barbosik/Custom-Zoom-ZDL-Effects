@@ -164,6 +164,18 @@ than tall, and scale previews 3:4.
   restart. DrumBox stores its cache so that any 32-bit word reads as a
   float below -150 dB, and keeps its variables at the arena's end.
 
+- **Big tables in `ctx[3]` need their own check.** The magic can survive while
+  the tables next to it are overwritten: SndBank2 was silent after leaving a
+  patch and coming back, because another patch's effect had used the memory
+  of its 300 KB of wavetables. It now rebuilds them after every gap between
+  audio calls (see above).
+- **A patch that shows EDITED right after it is opened** (B1Xon 1.30): the OS
+  compares the live patch with a copy it takes just after loading it. An
+  effect that writes knobs during the load, with state left from the patch
+  before, can end up in that copy; the patch then shows EDITED although the
+  final values equal the stored ones. An effect that moves knobs must wait
+  until its state belongs to the new patch.
+
 ## Firmware math functions
 
 The firmware puts some of its own math routines in the `ctx` table the
@@ -278,6 +290,25 @@ found yet.
   on the G1on family (B1Xon 1.30). Patches on the original MS pedals keep
   only 10 bits of it, so stay at 1023 or below for an effect meant for both.
 
+## Reading a file from an effect (G1on family)
+
+Tested on a B1Xon 1.30 with DrumBox 2 (`src/drumbox2/drumfile.h`); G1on, G1Xon and B1on should behave the same (shared OS image), untested. MS pedals have the functions elsewhere (not looked for).
+
+- **Two OS functions are enough** (fixed addresses; compare their first code words before calling):
+
+  | Address | Call | Result |
+  |---|---|---|
+  | `0xC00BF320` | `(name, int *size)` | 0 = found, `*size` = bytes; negative = missing |
+  | `0xC00B75E0` | `(name, buffer, int *size)` | 1 = ok, the whole file is in the buffer |
+
+  The name has at most 12 characters with its extension.
+- **The load function ignores the buffer size** you pass and reads the whole file: look the size up first.
+- **Never call them from the audio function**: they take an OS lock. A knob's edit handler works, also when `_init` calls it, so a file can load when a patch opens. By then the OS has closed the effect's own file, and it calls a dummy instead of the effect's audio function until `_init` is done.
+- **Time:** 8 KB took under 1 ms from a knob handler (the longest pause between two audio calls was 0.3-0.4 ms instead of ~0.2) and 4 ms in `_init`. The reason for the difference isn't known.
+- **Guard the power-on:** a load that hangs in `_init` would hang the pedal at every start. DrumBox 2 doesn't load there while the CPU's time counter is below 2^32 cycles (TSCH = 0, ~24 s at 180 MHz).
+- The file's data lives in the effect's `ctx[3]` memory, so it doesn't count towards the load limit. It takes flash blocks and one of the 200 file slots like an effect.
+- A call through a function pointer compiled with `--opt_for_space=3` goes through `__c6xabi_call_stub`, which the pedal's runtime doesn't have: compile that function with `--opt_for_space=1` (`FUNCTION_OPTIONS`).
+
 ## Buttons: reading them and stopping their stock action
 
 Tested on a B1Xon (B1Xon 1.30); the G1on family shares one OS image, so the same addresses should hold on the G1on, G1Xon and B1on.
@@ -292,6 +323,8 @@ Tested on a B1Xon (B1Xon 1.30); the G1on family shares one OS image, so the same
   - Leave HOME and MENU to the OS unless the effect has its own way out.
   - The words live in RAM only, and **nothing calls the effect when it is removed**: deleting or uploading over USB, or a patch switch that drops the effect, leaves a taken word taken until another effect restores it or the pedal restarts.
 - **MS pedals (not tested on hardware):** the same scheme was found by static reading in the MS-70CDR 2.10, MS-50G 3.10 and MS-60B 2.10 images (active-low debounced word, events 68..75 for UP / DOWN / LEFT / RIGHT through a table, the loop's ignore path as target; addresses in the cross-pedal summary). In the Senty3kat emulator (MS-70CDR 2.10) a test effect made the four arrow buttons do nothing and still counted their presses. MENU / RHYTHM+LOOPER / HOME / ENTER were only done on the G1on family.
+- **MS knob pushes and footswitch (emulator only):** ZoomCraft 0.10 plays with the arrows and the three knob pushes on the stock MS-70CDR 2.10, MS-50G 3.10 and MS-60B 2.10 firmware. All words were back at their stock values after the effect was turned off with the footswitch.
+- **MS pedals and constant redrawing (emulator only):** an effect that redraws its picture all the time keeps the OS from handling the buttons and the footswitch. Redraw only on a change, or about 5 times a second. Details in the cross-pedal summary, "Live pictures on the MS pedals".
 
 ## Ignoring a Program Change from USB
 
@@ -306,11 +339,11 @@ The parser picks that path with one predicated branch ("status byte is 0xC0"). R
 | MS-50G 3.10 | `0xC00AEF38` | `0x40C6A120` | `0x40ECA120` |
 | MS-60B 2.10 | `0xC009EBC4` | `0x40B8A120` | `0x40E0A120` |
 
-Tested on a B1Xon 1.30 (MidiGate's PC knob): with the word patched, a Program Change from the computer left the patch alone; with the stock word back, the same message switched the patch. The MS rows are from the firmware images only. While the word is patched, switching patches over USB does nothing (the pedal's own buttons still work), and it stays patched after the effect leaves until it is written back or the pedal restarts.
+Tested on a B1Xon 1.30 (MidiGate's PC knob): with the word patched, a Program Change from the computer left the patch alone; with the stock word back, the same message switched the patch. The MS rows come from the firmware images; ignoring the message also worked in an emulator with each of them, not on a real pedal. While the word is patched, switching patches over USB does nothing (the pedal's own buttons still work), and it stays patched after the effect leaves until it is written back or the pedal restarts.
 
 ## USB MIDI from an effect (G1on family)
 
-An effect can read the MIDI bytes that arrive over USB and can send USB MIDI of its own, without any help from the OS. Both were tried on a B1Xon (B1Xon 1.30) with MidiGate (notes from a computer played SndBank, and a MeloBox melody arrived in a MIDI monitor in real time). The MS pedals use the same USB driver code at other addresses; that part is static reading only (address tables in the cross-pedal summary).
+An effect can read the MIDI bytes that arrive over USB and can send USB MIDI of its own, without any help from the OS. Both were tried on a B1Xon (B1Xon 1.30) with MidiGate (notes from a computer played SndBank, and a MeloBox melody arrived in a MIDI monitor in real time). The MS pedals use the same USB driver code at other addresses (tables in the cross-pedal summary); both directions worked in an emulator with the three stock MS firmwares, untested on a real MS pedal.
 
 **Reading (USB in).**
 - The OS's USB driver decodes every USB-MIDI packet of cable 0 (other cables are dropped; there is no code-index filter) into raw MIDI bytes, and a writer task copies them into a **4096-byte receive ring** in OS RAM. The OS's MIDI task parses that ring.
@@ -323,14 +356,17 @@ An effect can read the MIDI bytes that arrive over USB and can send USB MIDI of 
 2. Fill it as a host packet for port 4 (bulk IN, endpoint 4) with up to 16 USB-MIDI packets (64 bytes), the packets in memory that is written back from the cache first (block write-back registers `0x01844000` / `0x01844004`, wait for the word count to read 0).
 3. Push it to queue 22 (`0x01E0616C`) and kick the DMA scheduler: write the table word (`0x01E02800`), then the control word (`0x01E02000`), both built from the OS's endpoint records the way the OS's own rebuild does (the table register cannot be read back).
 4. When queue 22 has been empty for a few calls, write the idle words back, unless the OS rebuilt the scheduler meanwhile.
-- One descriptor in flight at a time. **Never wait inside the audio call**: if the OS is sending itself, the scheduler is not at its idle value, or no host has configured the port (no receive entry armed), skip and retry on the next call, or drop the queue.
+- One descriptor in flight at a time. **Never wait inside the audio call**: if the OS is sending itself or the scheduler is not at its idle value, skip and retry on the next call.
+- **Empty endpoint records don't prove that no host is there.** After an Android app closed and reopened its MIDI ports, the OS's records stayed empty although the phone was reading again, and an effect that took this as "no host" stayed silent until the patch was reloaded. MidiGate now sends anyway, with a scheduler entry for endpoint 4 only.
+- **Take back a descriptor nobody collects.** One pushed while the host isn't reading stays in queue 22 and blocks everything after it. After ~2 s MidiGate pops it, returns it to queue 28, restores the scheduler words and sends the data once more, so no Note Off is lost; if that one gets stuck too, it drops its queue. Tested on the B1Xon 1.30 with an Android phone.
 - The G1on family and the MS pedals use the same USB-MIDI packet format and queue numbers, so only the addresses differ per firmware (cross-pedal summary). Check the fingerprint words of every OS routine the code relies on, and do nothing on any other firmware.
 
 **What it taught us.**
 - Effects that share a MIDI bus repeat program, bank and volume many times a second. Forwarded as they are, the computer receives that flood. Send sound select to USB only when a value changes.
 - A computer sending Program Change to the pedal switches the patch (see the section above). A keyboard's program button or an editor's instrument list is enough.
 - Note Off must always get through, or a muted direction leaves hanging notes: switching a direction off stops Note On only. When a sender leaves the bus, send All Notes Off (CC 123) for the channels it used.
-- The pedal stops answering SysEx after a few minutes without SysEx traffic, so a long test needs a keepalive; and a program that holds the MIDI port (a monitor) blocks other tools from using it.
+- The pedal can stop answering SysEx after 2 to 4 minutes without SysEx traffic, on patches with stock effects only too, so a long test needs a keepalive; and a program that holds the MIDI port (a monitor) blocks other tools from using it.
+- MidiGate sends one Active Sensing byte (`FE`) after every ~30 s of silence. With that and a computer listening, the pedal still answered after 200 s; longer runs were not tried. With no host reading it doesn't help.
 
 ## USB file transfer (G1Xon)
 
@@ -347,6 +383,11 @@ high 7 bits; param 0 on/off, 2..10 knobs 1..9). Both keep unsaved edits;
 edits dropped; not while an effect has made the OS ignore Program Change, see above). Switch to a patch without custom effects before a replug,
 so the pedal can't boot into an effect that fails to load.
 `tools/g1on_keepalive.py` pings the pedal in the background.
+
+**`sendpatch` can overwrite a stored patch.** It is meant to change only the
+edit buffer, but on the B1Xon 1.30 (auto save off) a sent patch followed by a
+Program Change ended up stored in the patch number that was current. The
+cause is not known. Use it only on a patch you don't need.
 
 - After a few minutes idle, or after a 4 KB SysEx reply, the pedal can stop
   answering SysEx. Only a **physical replug** wakes it; a Windows device

@@ -43,7 +43,7 @@ python -B tools/g1on_sysex.py settings                    # global settings (tem
 python -B tools/g1on_sysex.py patchinfo                   # number of patches and patch size
 python -B tools/g1on_sysex.py status                      # status value
 python -B tools/g1on_sysex.py tuner on|off                # UNTESTED: tuner on / off
-python -B tools/g1on_sysex.py sendpatch FILE.syx --yes    # UNTESTED: send a whole patch (not saved)
+python -B tools/g1on_sysex.py sendpatch FILE.syx --yes    # send a whole patch; CAN OVERWRITE the stored one, see below
 python -B tools/g1on_sysex.py flashread ADDR LENGTH -o out.bin   # raw flash read
 ```
 
@@ -114,10 +114,12 @@ All four only read; they keep unsaved edits.
 - `status` prints a status value (editor mode `50`, then request `16`);
   `5` on a B1Xon, its meaning is unknown.
 
-### Untested: `tuner`, `sendpatch`, `name`, `level`
+### `sendpatch`, and untested: `tuner`, `name`, `level`
 
-Never run on our pedals yet. Both come from SysExTones/g1on, a 2017 tool for
-the original G1on (device 0x63, fw 1.21). Save the current patch first.
+`tuner`, `name` and `level` were never run on our pedals; `sendpatch` works on
+the B1Xon 1.30, with the warning below. `tuner` and `sendpatch` come from
+SysExTones/g1on, a 2017 tool for the original G1on (device 0x63, fw 1.21).
+Save the current patch first.
 
 - `name "TEXT"` (up to 10 characters, A-Z a-z 0-9 space) and `level N`
   (0..16383) edit the current patch live, not saved (`50` + `31 05 pos char 00`
@@ -130,12 +132,16 @@ the original G1on (device 0x63, fw 1.21). Save the current patch first.
 - `sendpatch FILE --yes` sends a whole patch to the edit buffer (`28` + the
   128 packed bytes, the format of the `29` reply). FILE is a `patch -o` or
   `stored -o` dump, or the 128 bytes alone. It replaces the current patch
-  (unsaved edits are lost) and doesn't save it; it reads the patch back
-  (`50` + `29`) and compares. In the G1Xon 1.21 firmware it only loads the
-  patch like a patch switch, without writing flash, and the pedal answers
-  `00 00`. It refuses to send while auto save is on, because the pedal then
+  (unsaved edits are lost), reads the patch back (`50` + `29`) and compares.
+  The pedal answers `00 00`.
+  **It can overwrite the stored patch:** the command itself doesn't write
+  flash (G1Xon 1.21 firmware), but on the B1Xon 1.30, with auto save off, a
+  sent patch followed by a patch switch (`program N`) ended up stored in the
+  patch number that was current. The cause is not known. So switch to a
+  patch you don't need first, and keep a copy of it (`stored N -o FILE`).
+  It refuses to send while auto save is on, because the pedal then
   might store the patch itself. There is no check value, so a damaged file
-  is loaded as it is (a power cycle loads the stored patch again).
+  is loaded as it is.
 
 ### Flash read: `flashread`
 

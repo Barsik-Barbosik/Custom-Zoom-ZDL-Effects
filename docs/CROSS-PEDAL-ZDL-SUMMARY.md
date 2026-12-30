@@ -16,6 +16,7 @@ G1on-family findings were tested on a B1Xon pedal with both G1Xon firmware 1.21 
 | Effect name ≤ 8 characters, fxid ≤ 1023, gid matches the SONAME prefix | Patch format on the MS pedals |
 | A non-empty SONAME (`ZDL_<group>_<Name>.out`) | The G1on family takes the group from it: with an empty SONAME the effect list shows a duplicate of the neighbouring effect instead of yours (see `HARDWARE-NOTES.md`, "Effect list") |
 | Expect fewer instances per patch: G1on 5, MS-70CDR / MS-50G 6, MS-60B 4 | Slots per patch |
+| On MS pedals, redraw only when the picture changes, or about 5 times a second | Constant redrawing (~35 fps) locked the MS-70CDR's buttons and footswitch in an emulator; the B1Xon copes. See "Live pictures on the MS pedals" |
 | Large state goes in `ctx[3]`. Audio data stored there must be harmless if played as float, other data at the arena's end. Checksum anything you need to trust. | The next effect gets the memory as it is; patch switches lend it out |
 | Hide the firmware knobs with your own blank 1x1 knob bitmap (`knob_bitmap`) | Uses only the standard picture format, works on both. Changing the knob records while running (themanro's Skull) also works on the G1on family |
 
@@ -44,13 +45,15 @@ You need a check only when the effect reads or calls fixed firmware addresses:
 
 | Feature | Needs |
 |---|---|
-| Forcing a redraw (a picture that moves with the audio, ~30 fps) | `Event_post` + the screen task's event object |
+| Forcing a redraw (a picture that moves with the audio, ~30 fps on the G1on family; slower on MS pedals, see below) | `Event_post` + the screen task's event object |
 | Knowing whether your effect is on screen (to post redraws only when it is) | Selected-effect byte, slot records; MS: page variables, G1on: count `getstr` calls |
 | Reading slot state (On/Off, which slot holds you) | Slot record address |
 | Using the footswitch as a button (G1on) | On/Off words at 0x1181B160 / 0x1181B370 |
 | Reading the eight control buttons, stopping their stock action | Button word, handler table (arrows) and four code words (MENU, RHYTHM+LOOPER, HOME, ENTER; G1on family only), OS code writable + cache flush; see below |
 | Reading USB MIDI input (G1on family tested) | The OS's receive ring, its write index; OS-specific addresses, see below |
 | Sending USB MIDI from an effect (G1on family tested) | CPPI queues 28 / 22, the DMA scheduler words, the OS's endpoint records; OS-specific addresses, see below |
+| Reading the MS pedals' knob pushes and footswitch | 1 ms scan word, handler table entries, one code word; emulator only, see below |
+| Loading a file from the pedal's flash (G1on family tested) | Two OS functions, called from a knob handler or `_init`, never from the audio function; see `HARDWARE-NOTES.md`, "Reading a file from an effect" |
 | Making the OS ignore a Program Change from USB | The MIDI parser's Program Change branch word + cache flush; see below |
 
 How the check works:
@@ -67,18 +70,33 @@ Keeping the check small (themanro's `zvis.h`, table version, tested on B1Xon 1.3
 * At start-up copy the matching entry into your state in `ctx[3]`, so the table is addressed once (each use of a `.const` table costs an address pair and two `.rela.dyn` entries). Patch switches lend that memory out, so check the copy's fingerprint again every callback before using any of it, and skip any fingerprint address outside RAM or not word-aligned without reading it.
 * Ask which firmware, not only whether one is known. Anything that is mapped on one firmware only must test for that firmware: themanro's Loop used "firmware known" to mean "MS-70CDR" for its extra RAM regions, and would have used those MS-70CDR addresses on the G1on.
 
+## Live pictures on the MS pedals
+
+From runs in an [emulator](https://github.com/Senty3kat/zoom-ms-emulator) with the stock MS-70CDR 2.10 firmware; not checked on a real pedal.
+
+| Effect | Redraws | OS buttons |
+|---|---|---|
+| ZoomTris | up to ~30 fps, only when something changed | work |
+| ZoomCraft | all the time, ~35 fps by the display traffic | locked, the footswitch too |
+| ZoomCraft slowed down | ~5 fps | work |
+
+* The drawing task has a higher priority than the button task on both families. Why the B1Xon copes is not known; one redraw probably costs less there.
+* The button words still follow the buttons, so the effect can read them itself. ZoomCraft (from 0.10) reads the footswitch word and stops drawing for about a second when it is pressed; the OS then turns the effect off as usual. It worked in runs of a few seconds on all three MS firmwares.
+* Rates between 5 fps and constant redrawing were not tried.
+
 ## Taking over buttons and ignoring MIDI input
 
 Both are small writes into OS RAM or SDRAM code, so they need the firmware check above and must restore the stock word when the effect stops.
 
 * **Buttons.** The debounced button word is active low (0 = held). The arrows (and the footswitch entries) are dispatched through a table of handler addresses: writing the loop's "event not for me" address into the entries makes the OS ignore them. MENU, RHYTHM+LOOPER, HOME and ENTER are direct branches in the UI loop (G1on family): rewrite the 16-bit branch words, then flush L1D and L1P. Details and rules: `HARDWARE-NOTES.md`.
+* **Knob pushes and footswitch (MS pedals, emulator only).** Knobs 2 and 3 go through the same handler table: the three entries before the arrows' (events 65..67: knob 2 release, knob 3 press / release; event 64, knob 2 press, is ignored by the loop itself). Knob 1's press is compared in code, so one 16-bit word is rewritten. Read the footswitch, but leave it to the OS: it is the way out of the effect.
 * **USB Program Change.** The parser's "status = 0xC0" branch is rewritten to jump to the parser's skip step. The structure is the same in all four OS images.
 * **Rules:** overwrite only the known stock word or your own; one write per change; restore on Pass, bypass or stop; the OS never tells an effect that it was removed, so a leftover word stays until another effect restores it or the pedal restarts.
-* **Tested:** G1on family on a B1Xon 1.30 (arrows, MENU / RHYTHM+LOOPER / HOME / ENTER, USB Program Change). MS pedals: static reading of all three images; arrows also in an emulator (MS-70CDR). Nothing on an MS pedal.
+* **Tested:** G1on family on a B1Xon 1.30 (arrows, MENU / RHYTHM+LOOPER / HOME / ENTER, USB Program Change). MS pedals: emulator only, with the stock firmware of all three (arrows, knob pushes, footswitch reading, USB Program Change). Nothing on a real MS pedal.
 
 ## USB MIDI in and out from an effect
 
-Details and the steps in `HARDWARE-NOTES.md` ("USB MIDI from an effect"). Reading is read-only (the effect keeps its own read index into the OS's 4096-byte receive ring); sending pushes a descriptor to the same queue the OS uses and kicks the DMA scheduler. The G1on family was tried on a B1Xon 1.30. For the MS pedals the USB driver is the same compiled code shifted to other addresses (byte match with the constants masked); the rows below are from the images only, nothing of it ran on an MS pedal. Fixed on all four: scheduler table `0x01E02800`, control `0x01E02000`, four channels, endpoint 4 uses queue 22, free descriptors come from queue 28, descriptor pool `0xC87D4000`. Use a firmware check for every row, as above; MIDISTOMP's custom firmware may move code.
+Details and the steps in `HARDWARE-NOTES.md` ("USB MIDI from an effect"). Reading is read-only (the effect keeps its own read index into the OS's 4096-byte receive ring); sending pushes a descriptor to the same queue the OS uses and kicks the DMA scheduler. The G1on family was tried on a B1Xon 1.30. For the MS pedals the USB driver is the same compiled code shifted to other addresses (byte match with the constants masked); the rows below come from the images. MidiGate (from 1.14) uses them, and sending and receiving worked in an emulator with all three stock MS firmwares; the emulator needed the DMA scheduler registers added. Nothing of it ran on a real MS pedal. Fixed on all four: scheduler table `0x01E02800`, control `0x01E02000`, four channels, endpoint 4 uses queue 22, free descriptors come from queue 28, descriptor pool `0xC87D4000`. Use a firmware check for every row, as above; MIDISTOMP's custom firmware may move code.
 
 ## Addresses
 
@@ -110,10 +128,13 @@ Details and the steps in `HARDWARE-NOTES.md` ("USB MIDI from an effect"). Readin
 | MIDI task (parser) | 0xC00AECB0 | 0xC00AEE98 | 0xC009EB50 | 0xC00846D8 |
 | USB DMA scheduler rebuild routine | 0xC00A212C | 0xC00A212C | 0xC009200C | 0xC007DF8C |
 | USB endpoint records (TX channel 0; RX = +0xAA0; stride 680) | 0xC0095604 | 0xC0095604 | 0xC0085714 | 0xC0070F00 |
+| Knob push / footswitch word, 1 ms scan (active low: bit 0 footswitch, bit 1 knob 1) | 0xC009DF7C | 0xC009DF7C | 0xC008DE64 | — |
+| Knob 1 press compare in the UI loop (16-bit, stock 0x4033 -> ignore 0xE033) | 0xC00ACE70 | 0xC00ACF94 | 0xC009CD34 | — |
+| File lookup `(name, int *size)` / load whole file `(name, buffer, int *size)` | not looked for | not looked for | not looked for | 0xC00BF320 / 0xC00B75E0 |
+| Fingerprint words | `Event_post` starts `27773577 85778677` (LM_DINO checks 18 more words) | — | — | `0xC00B05C0..D0` = `27773577 85778677 B64631F7 02C53A2B 01C50628`; `0xC009B278` = `0200736D`, `0xC009B280` = `10089013`, `0xC008B318` = `02C65A28`, `0xC008B320` = `02104CA0` |
 
 The MS-50G and MS-60B columns were found in the official updaters by matching the code that uses each MS-70CDR address; they are not tested on those pedals.
-| Fingerprint words | `Event_post` starts `27773577 85778677` (LM_DINO checks 18 more words) | `0xC00B05C0..D0` = `27773577 85778677 B64631F7 02C53A2B 01C50628`; `0xC009B278` = `0200736D`, `0xC009B280` = `10089013`, `0xC008B318` = `02C65A28`, `0xC008B320` = `02104CA0` |
 
-The button, Program Change and USB MIDI rows are tested on the B1Xon 1.30 for the G1on column only; the MS columns come from the images (the arrow table also from an emulator run) and are not tested on a pedal.
+The button, Program Change and USB MIDI rows are tested on the B1Xon 1.30 for the G1on column only. The MS columns come from the images; the addresses that ZoomCraft (buttons, knob pushes, footswitch) and MidiGate (Program Change, USB MIDI) use also worked in an emulator with each stock firmware, not on a pedal. The file functions are tested on the B1Xon 1.30.
 
 The G1on column is hardware-tested (G1Xon 1.21; `Event_post`, event object, redraw bit, selected effect and fingerprint also on B1Xon 1.30) except `Event_pend` / `Semaphore_pend` and LCD send (static analysis). The MS-70CDR column comes from LM_DINO's table and matches the 2.10 updater, but was not tested on hardware here.
