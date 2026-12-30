@@ -15,7 +15,7 @@ the pedal is replugged, so we report it instead of hanging.
     python -B tools/g1on_sysex.py patch [-o patch.syx]            # current patch rows (50 + 29), keeps unsaved edits
     python -B tools/g1on_sysex.py stored N [-o stored.syx]        # saved patch N (50 + 09), no switch, keeps unsaved edits
     python -B tools/g1on_sysex.py knob SLOT PARAM VALUE           # set a knob live (50 + 31), not saved
-    python -B tools/g1on_sysex.py program N                       # switch to patch N (MIDI Program Change)
+    python -B tools/g1on_sysex.py program N [--fast]              # switch to patch N (51 + MIDI Program Change), drops unsaved edits
     python -B tools/g1on_sysex.py current                         # current patch number (50 + 33)
     python -B tools/g1on_sysex.py settings                        # global settings: tempo, tuner, ... (50 + 2B)
     python -B tools/g1on_sysex.py patchinfo                       # patch count and size (07)
@@ -27,8 +27,11 @@ the pedal is replugged, so we report it instead of hanging.
 
 STATUS (G1Xon fw 1.21, B1Xon fw 1.30): list, usage, delete, upload, flashread,
 patch, stored, knob, program, current, settings, patchinfo, status and sendpatch
-work. sendpatch followed by a patch switch can store the sent patch in the
-current patch number, even with auto save off (B1Xon 1.30, cause unknown).
+work. A MIDI Program Change makes the pedal save an edited patch (knob, sendpatch,
+edits by hand) under its old number, even with auto save off; `program` sends 51
+first to drop the edits (both tested on the B1Xon 1.30, 2026-12-30).
+`program N --fast` is the pedal's default way to change patches over MIDI (Program
+Change only, about 1 s faster): it saves edited changes to the old patch.
 `download` does NOT work: the pedal acks the read command but never sends data
 (use flashread). Each run ends with PC mode off (53) unless --stay-pcmode is given.
 
@@ -508,8 +511,11 @@ def main() -> None:
     kb.add_argument("slot", type=int, help="effect slot 0..4")
     kb.add_argument("param", type=int, help="0 = on/off, 2..10 = knobs 1..9 (1 = effect type: refused)")
     kb.add_argument("value", type=int)
-    pg = sub.add_parser("program", help="switch to patch N 0..99 (MIDI Program Change; unsaved edits are lost)")
+    pg = sub.add_parser("program", help="switch to patch N 0..99 (51 + MIDI Program Change; unsaved edits are lost)")
     pg.add_argument("number", type=int)
+    pg.add_argument("--fast", action="store_true",
+                    help="the pedal's default way to change patches over MIDI (Program Change "
+                         "only, about 1 s faster): it SAVES edited changes to the old patch")
     sub.add_parser("current", help="number of the current patch, read-only (request 33)")
     sub.add_parser("settings", help="global settings (tempo, tuner, rhythm, ...), read-only (request 2B)")
     sub.add_parser("patchinfo", help="number of patches and patch size, read-only (request 07)")
@@ -520,8 +526,8 @@ def main() -> None:
     nm.add_argument("text", help="up to 10 characters (A-Z a-z 0-9 space), padded with spaces")
     lv = sub.add_parser("level", help="UNTESTED: patch level of the current patch, not saved (31 06 00)")
     lv.add_argument("value", type=int, help="0..16383 (the stock range is not confirmed; see `patch`)")
-    sp = sub.add_parser("sendpatch", help="send a whole patch to the edit buffer (28); a patch switch "
-                                          "afterwards can store it over the current patch")
+    sp = sub.add_parser("sendpatch", help="send a whole patch to the edit buffer (28); a MIDI patch switch "
+                                          "from another program can store it over the current patch")
     sp.add_argument("file", type=Path, help="a `patch -o` / `stored -o` dump or 128 packed bytes")
     sp.add_argument("--yes", action="store_true",
                     help="required: replaces the current patch (unsaved edits lost, "
@@ -654,13 +660,22 @@ def main() -> None:
                 # OS 1.21 MIDI parser 0xC00846D0: status Cn (any channel 0..15) with
                 # one data byte -> 0xC0083840(1, ch, prog): prog < 100 -> B14[55] =
                 # prog, 0xC00970A4(prog) = the OS's own patch request (8 callers,
-                # e.g. the footswitches). No editor mode needed, no flash write, no
-                # reply; read back with `patch`.
+                # e.g. the footswitches). No editor mode needed, no reply; read back
+                # with `patch`. Outside PC mode (B14[22]) it passes the old number to
+                # the load 0x11815650 -> 0x11815444, which SAVES an edited patch there
+                # (0xC00AC738) without checking auto save. So 51 first: it reloads the
+                # patch from flash (0xC0083E58), nothing is edited any more. 51 has no
+                # reply; wait at least 1 s for the reload. Tested on the B1Xon 1.30.
                 if not 0 <= args.number <= 99:
                     sys.exit("program: patch 0..99")
+                if not args.fast:
+                    t0 = time.monotonic()
+                    pedal.cmd(0x51)
+                    time.sleep(max(0.0, 1.0 - (time.monotonic() - t0)))
                 pedal.outport.send(mido.Message("program_change", channel=0, program=args.number))
                 pedal._log(">> PC", [0xC0, args.number])
-                print(f"OK   program change {args.number} (sent)")
+                print(f"OK   program change {args.number} (sent)"
+                      + ("; the pedal saves edited changes to the old patch" if args.fast else ""))
             elif args.action == "tuner":
                 # UNTESTED on our pedals. From SysExTones/g1on (original G1on 0x63,
                 # fw 1.21): CC 74 on channel 1, 64 = on, 0 = off, with an identity
@@ -703,14 +718,14 @@ def main() -> None:
                 # check, no CRC) -> 0xC00C8540 = 0x11815444(buffer, current patch),
                 # the same apply as Program Change, then reply 00 00 (0xC0082F60).
                 # No flash write here: the 08 store's 0xC00AC728 is not called. But a
-                # program change afterwards stored the sent patch in the current number
-                # (B1Xon 1.30, auto save off, seen twice, cause unknown). The saved
+                # MIDI Program Change afterwards stores the sent patch in the current
+                # number (seen twice, B1Xon 1.30, auto save off; see `program`). The saved
                 # reference copy (0x1181B268) is not updated either, so the pedal
                 # likely sees the patch as edited: refuse while auto save is on.
                 # Read back with 50 + 29 (built from the rows 0x1181B160) and compare.
                 if not args.yes:
-                    sys.exit("sendpatch replaces the current patch, and a patch switch afterwards can "
-                             "store it over the saved one: switch to a patch you don't need, keep a "
+                    sys.exit("sendpatch replaces the current patch, and a MIDI patch switch from another "
+                             "program can store it over the saved one: switch to a patch you don't need, keep a "
                              "copy (stored N -o FILE), then re-run with --yes")
                 packed = load_patch_file(args.file)
                 glob = pedal.global_settings()
@@ -732,7 +747,7 @@ def main() -> None:
                     rc = 1
                 elif bytes(pedal._unpack(back[0][4:]))[:112] == sent:
                     print("OK   read-back (29) matches the sent patch")
-                    print("   WARNING: switching patches now can store it over the current patch")
+                    print("   WARNING: a MIDI patch switch from another program can store it over the current patch")
                 else:
                     print("FAIL read-back (29) differs from the sent patch:")
                     for line in describe_patch(bytes(pedal._unpack(back[0][4:]))[:112]):

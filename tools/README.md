@@ -37,7 +37,7 @@ python -B tools/g1on_sysex.py delete NAME.ZDL --yes       # delete a file
 python -B tools/g1on_sysex.py patch [-o patch.syx]        # read the current patch
 python -B tools/g1on_sysex.py stored N [-o stored.syx]    # read saved patch N without switching
 python -B tools/g1on_sysex.py knob SLOT PARAM VALUE       # set a knob of the current patch live
-python -B tools/g1on_sysex.py program N                   # switch to patch N (0..99)
+python -B tools/g1on_sysex.py program N [--fast]          # switch to patch N (0..99)
 python -B tools/g1on_sysex.py current                     # number of the current patch
 python -B tools/g1on_sysex.py settings                    # global settings (tempo, tuner, ...)
 python -B tools/g1on_sysex.py patchinfo                   # number of patches and patch size
@@ -90,8 +90,15 @@ logged as hex to `tools/probe_logs/`.
   knobs 1..9 (1 = effect type is refused). The value is the knob's step
   (0 .. its max). Nothing is saved; there is no reply (read it back with
   `patch`).
-- `program N` switches to patch N (0..99) with a plain MIDI Program
-  Change. Nothing is written to flash; unsaved edits are lost.
+- `program N` switches to patch N (0..99): `51` (reloads the current patch
+  from flash, which drops unsaved edits), then a MIDI Program Change. The
+  `51` is there because a Program Change alone makes the pedal save an edited
+  patch under its old number, even with auto save off (tested on the B1Xon
+  1.30). Other MIDI programs and
+  keyboards that send a Program Change don't do this.
+  `program N --fast` is the pedal's default way to change patches over MIDI:
+  only the Program Change, about 1 s faster. It saves edited changes to the
+  old patch, over the stored version.
 - **Before a replug or power-off, switch to a patch with stock effects
   only** (e.g. `program 0` if patch 0 holds no custom effects), so the
   pedal can't boot into an effect that fails to load.
@@ -135,10 +142,11 @@ Save the current patch first.
   (unsaved edits are lost), reads the patch back (`50` + `29`) and compares.
   The pedal answers `00 00`.
   **It can overwrite the stored patch:** the command itself doesn't write
-  flash (G1Xon 1.21 firmware), but on the B1Xon 1.30, with auto save off, a
-  sent patch followed by a patch switch (`program N`) ended up stored in the
-  patch number that was current. The cause is not known. So switch to a
-  patch you don't need first, and keep a copy of it (`stored N -o FILE`).
+  flash (G1Xon 1.21 firmware), but a MIDI Program Change afterwards stores
+  the sent patch in the patch number that was current (seen on the B1Xon 1.30
+  with auto save off). `program N` drops it first (see above),
+  other MIDI programs don't. So switch to a patch you don't need
+  first, and keep a copy of it (`stored N -o FILE`).
   It refuses to send while auto save is on, because the pedal then
   might store the patch itself. There is no check value, so a damaged file
   is loaded as it is.
