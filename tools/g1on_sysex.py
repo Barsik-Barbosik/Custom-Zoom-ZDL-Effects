@@ -21,17 +21,19 @@ the pedal is replugged, so we report it instead of hanging.
     python -B tools/g1on_sysex.py patchinfo                       # patch count and size (07)
     python -B tools/g1on_sysex.py status                          # status value (50 + 16)
     python -B tools/g1on_sysex.py tuner on|off                    # UNTESTED: tuner by MIDI CC 74
-    python -B tools/g1on_sysex.py sendpatch FILE.syx --yes        # UNTESTED: whole patch to the edit buffer (28)
+    python -B tools/g1on_sysex.py sendpatch FILE.syx --yes        # whole patch to the edit buffer (28); CAN OVERWRITE the stored patch
     python -B tools/g1on_sysex.py name "MYPATCH"                  # UNTESTED: rename the current patch (50 + 31 05), not saved
     python -B tools/g1on_sysex.py level N                         # UNTESTED: patch level (50 + 31 06 00), not saved
 
 STATUS (G1Xon fw 1.21, B1Xon fw 1.30): list, usage, delete, upload, flashread,
-patch, stored, knob, program, current, settings, patchinfo and status work.
+patch, stored, knob, program, current, settings, patchinfo, status and sendpatch
+work. sendpatch followed by a patch switch can store the sent patch in the
+current patch number, even with auto save off (B1Xon 1.30, cause unknown).
 `download` does NOT work: the pedal acks the read command but never sends data
 (use flashread). Each run ends with PC mode off (53) unless --stay-pcmode is given.
 
 UNTESTED (never run on our pedals; taken from SysExTones/g1on, a 2017 tool for
-the original G1on 0x63, fw 1.21): tuner, sendpatch. Also UNTESTED, from Ziddle's
+the original G1on 0x63, fw 1.21): tuner. Also UNTESTED, from Ziddle's
 protocol.txt (ziddle-1795513829, rows classic-name-g1 / classic-level-g1, qualified
 for g1on-1.21, edit-buffer handlers; our OS handler not read): name, level.
 
@@ -518,10 +520,12 @@ def main() -> None:
     nm.add_argument("text", help="up to 10 characters (A-Z a-z 0-9 space), padded with spaces")
     lv = sub.add_parser("level", help="UNTESTED: patch level of the current patch, not saved (31 06 00)")
     lv.add_argument("value", type=int, help="0..16383 (the stock range is not confirmed; see `patch`)")
-    sp = sub.add_parser("sendpatch", help="UNTESTED: send a whole patch to the edit buffer (28), not saved")
+    sp = sub.add_parser("sendpatch", help="send a whole patch to the edit buffer (28); a patch switch "
+                                          "afterwards can store it over the current patch")
     sp.add_argument("file", type=Path, help="a `patch -o` / `stored -o` dump or 128 packed bytes")
     sp.add_argument("--yes", action="store_true",
-                    help="required: untested; replaces the current patch (unsaved edits lost)")
+                    help="required: replaces the current patch (unsaved edits lost, "
+                         "the stored patch can be overwritten)")
     dl = sub.add_parser("download")
     dl.add_argument("names", nargs="+")
     dl.add_argument("-o", "--outdir", type=Path, default=DEFAULT_OUT)
@@ -692,19 +696,22 @@ def main() -> None:
                 pedal.cmd(0x31, 0x06, 0x00, args.value & 0x7F, args.value >> 7)
                 print(f"OK   level {args.value} (sent; UNTESTED)")
             elif args.action == "sendpatch":
-                # UNTESTED on our pedals. From SysExTones/g1on send.patch.py (original
+                # Works on the B1Xon 1.30. From SysExTones/g1on send.patch.py (original
                 # G1on 0x63, fw 1.21): 28 + the 128 packed patch bytes, the same
                 # format as the 29 reply. G1Xon OS 1.21: data bytes -> 0xC0083224,
                 # unpacked into 0xC0073490; at 112 bytes event 15 (no editor-mode
                 # check, no CRC) -> 0xC00C8540 = 0x11815444(buffer, current patch),
                 # the same apply as Program Change, then reply 00 00 (0xC0082F60).
-                # No flash write: the 08 store's 0xC00AC728 is not called. The saved
+                # No flash write here: the 08 store's 0xC00AC728 is not called. But a
+                # program change afterwards stored the sent patch in the current number
+                # (B1Xon 1.30, auto save off, seen twice, cause unknown). The saved
                 # reference copy (0x1181B268) is not updated either, so the pedal
                 # likely sees the patch as edited: refuse while auto save is on.
                 # Read back with 50 + 29 (built from the rows 0x1181B160) and compare.
                 if not args.yes:
-                    sys.exit("sendpatch is UNTESTED and replaces the current patch: save it first, "
-                             "then re-run with --yes")
+                    sys.exit("sendpatch replaces the current patch, and a patch switch afterwards can "
+                             "store it over the saved one: switch to a patch you don't need, keep a "
+                             "copy (stored N -o FILE), then re-run with --yes")
                 packed = load_patch_file(args.file)
                 glob = pedal.global_settings()
                 if glob is None:
@@ -713,7 +720,7 @@ def main() -> None:
                     sys.exit("sendpatch: auto save is on (the pedal could store the sent patch); "
                              "turn it off on the pedal first; nothing sent")
                 sent = bytes(pedal._unpack(packed))[:112]
-                print(f"   sending {args.file} (UNTESTED):")
+                print(f"   sending {args.file}:")
                 for line in describe_patch(sent):
                     print("   " + line)
                 for r in pedal.cmd(0x28, *packed):
@@ -724,7 +731,8 @@ def main() -> None:
                     print("FAIL no patch reply on read-back (29)")
                     rc = 1
                 elif bytes(pedal._unpack(back[0][4:]))[:112] == sent:
-                    print("OK   read-back (29) matches the sent patch (not saved)")
+                    print("OK   read-back (29) matches the sent patch")
+                    print("   WARNING: switching patches now can store it over the current patch")
                 else:
                     print("FAIL read-back (29) differs from the sent patch:")
                     for line in describe_patch(bytes(pedal._unpack(back[0][4:]))[:112]):
