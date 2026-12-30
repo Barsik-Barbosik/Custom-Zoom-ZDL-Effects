@@ -35,14 +35,14 @@ python -B tools/g1on_sysex.py usage                       # flash size and bytes
 python -B tools/g1on_sysex.py upload path/NAME.ZDL --yes  # write a file
 python -B tools/g1on_sysex.py delete NAME.ZDL --yes       # delete a file
 python -B tools/g1on_sysex.py patch [-o patch.syx]        # read the current patch
-python -B tools/g1on_sysex.py stored N [-o stored.syx]    # read saved patch N without switching
+python -B tools/g1on_sysex.py getpatch N [-o saved.syx]   # read saved patch N without switching
 python -B tools/g1on_sysex.py knob SLOT PARAM VALUE       # set a knob of the current patch live
 python -B tools/g1on_sysex.py program N [--fast]          # switch to patch N (0..99)
 python -B tools/g1on_sysex.py current                     # number of the current patch
 python -B tools/g1on_sysex.py settings                    # global settings (tempo, tuner, ...)
 python -B tools/g1on_sysex.py patchinfo                   # number of patches and patch size
 python -B tools/g1on_sysex.py status                      # status value
-python -B tools/g1on_sysex.py tuner on|off                # UNTESTED: tuner on / off
+python -B tools/g1on_sysex.py tuner on|off                # tuner on / off
 python -B tools/g1on_sysex.py sendpatch FILE.syx --yes    # send a whole patch; CAN OVERWRITE the stored one, see below
 python -B tools/g1on_sysex.py flashread ADDR LENGTH -o out.bin   # raw flash read
 ```
@@ -75,14 +75,15 @@ logged as hex to `tools/probe_logs/`.
   patch from flash: **save the patch first**, or unsaved edits are lost
   (`--stay-pcmode` leaves PC mode on).
 
-### Patches: `patch`, `stored`, `knob`, `program`
+### Patches: `patch`, `getpatch`, `knob`, `program`
 
 - `patch` prints the current patch as the pedal sends it (editor mode
   `50`, then request `29`) and saves it with `-o`. It keeps unsaved edits.
   Below the raw message it prints the name, patch level, the effect id
   (gid, fxid) and on/off state of each slot, and the expression pedal's
-  destination and range. `stored` prints the same.
-- `stored N` prints saved patch N (0..99) without switching to it (editor
+  destination and range. `getpatch` prints the same.
+- `getpatch N` (not reliable while N is the current patch: the pedal may send
+  the edited version) prints saved patch N (0..99) without switching to it (editor
   mode `50`, then request `09 00 00 N`) and saves it with `-o`. It keeps
   unsaved edits.
 - `knob SLOT PARAM VALUE` sets one parameter of the current patch live, as
@@ -121,24 +122,21 @@ All four only read; they keep unsaved edits.
 - `status` prints a status value (editor mode `50`, then request `16`);
   `5` on a B1Xon, its meaning is unknown.
 
-### `sendpatch`, and untested: `tuner`, `name`, `level`
+### `sendpatch`, `name`, `level`, `tuner`
 
-`tuner`, `name` and `level` were never run on our pedals; `sendpatch` works on
-the B1Xon 1.30, with the warning below. `tuner` and `sendpatch` come from
+All four work on the B1Xon 1.30 (`sendpatch`: see the warning below). `tuner` and `sendpatch` come from
 SysExTones/g1on, a 2017 tool for the original G1on (device 0x63, fw 1.21).
 Save the current patch first.
 
 - `name "TEXT"` (up to 10 characters, A-Z a-z 0-9 space) and `level N`
-  (0..16383) edit the current patch live, not saved (`50` + `31 05 pos char 00`
+  (0..120) edit the current patch live, not saved (`50` + `31 05 pos char 00`
   per character, `31 06 00 lo hi`). They come from Ziddle's `protocol.txt`
-  (`ziddle-1795513829`, rows `classic-name-g1` / `classic-level-g1`, qualified
-  for g1on-1.21); our OS handler is not read. Read back with `patch`.
-- `tuner on|off` sends MIDI CC 74 (64 = on, 0 = off; Ziddle lists 0x41 for
-  "on", try it if 0x40 does nothing) on channel 1, with an
+  (`ziddle-1795513829`, rows `classic-name-g1` / `classic-level-g1`). Read back with `patch`.
+- `tuner on|off` sends MIDI CC 74 (64 = on, 0 = off) on channel 1, with an
   identity request before "on" and after "off", as the original tool does.
 - `sendpatch FILE --yes` sends a whole patch to the edit buffer (`28` + the
   128 packed bytes, the format of the `29` reply). FILE is a `patch -o` or
-  `stored -o` dump, or the 128 bytes alone. It replaces the current patch
+  `getpatch -o` dump, or the 128 bytes alone. It replaces the current patch
   (unsaved edits are lost), reads the patch back (`50` + `29`) and compares.
   The pedal answers `00 00`.
   **It can overwrite the stored patch:** the command itself doesn't write
@@ -146,7 +144,7 @@ Save the current patch first.
   the sent patch in the patch number that was current (seen on the B1Xon 1.30
   with auto save off). `program N` drops it first (see above),
   other MIDI programs don't. So switch to a patch you don't need
-  first, and keep a copy of it (`stored N -o FILE`).
+  first, and keep a copy of it (`getpatch N -o FILE`).
   It refuses to send while auto save is on, because the pedal then
   might store the patch itself. There is no check value, so a damaged file
   is loaded as it is.

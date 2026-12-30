@@ -13,32 +13,27 @@ the pedal is replugged, so we report it instead of hanging.
     python -B tools/g1on_sysex.py flashread 0xA5000 3231744 -o fs.bin   # raw flash (backup)
     python -B tools/g1on_sysex.py download NAME.ZDL [-o DIR]      # does not work on G1Xon
     python -B tools/g1on_sysex.py patch [-o patch.syx]            # current patch rows (50 + 29), keeps unsaved edits
-    python -B tools/g1on_sysex.py stored N [-o stored.syx]        # saved patch N (50 + 09), no switch, keeps unsaved edits
+    python -B tools/g1on_sysex.py getpatch N [-o saved.syx]       # saved patch N (50 + 09), no switch, keeps unsaved edits
     python -B tools/g1on_sysex.py knob SLOT PARAM VALUE           # set a knob live (50 + 31), not saved
     python -B tools/g1on_sysex.py program N [--fast]              # switch to patch N (51 + MIDI Program Change), drops unsaved edits
     python -B tools/g1on_sysex.py current                         # current patch number (50 + 33)
     python -B tools/g1on_sysex.py settings                        # global settings: tempo, tuner, ... (50 + 2B)
     python -B tools/g1on_sysex.py patchinfo                       # patch count and size (07)
     python -B tools/g1on_sysex.py status                          # status value (50 + 16)
-    python -B tools/g1on_sysex.py tuner on|off                    # UNTESTED: tuner by MIDI CC 74
+    python -B tools/g1on_sysex.py tuner on|off                    # tuner on / off (MIDI CC 74)
     python -B tools/g1on_sysex.py sendpatch FILE.syx --yes        # whole patch to the edit buffer (28); CAN OVERWRITE the stored patch
-    python -B tools/g1on_sysex.py name "MYPATCH"                  # UNTESTED: rename the current patch (50 + 31 05), not saved
-    python -B tools/g1on_sysex.py level N                         # UNTESTED: patch level (50 + 31 06 00), not saved
+    python -B tools/g1on_sysex.py name "MYPATCH"                  # rename the current patch (50 + 31 05), not saved
+    python -B tools/g1on_sysex.py level N                         # patch level 0..120 (50 + 31 06 00), not saved
 
 STATUS (G1Xon fw 1.21, B1Xon fw 1.30): list, usage, delete, upload, flashread,
-patch, stored, knob, program, current, settings, patchinfo, status and sendpatch
-work. A MIDI Program Change makes the pedal save an edited patch (knob, sendpatch,
+patch, getpatch, knob, program, current, settings, patchinfo, status, sendpatch,
+name, level and tuner work. A MIDI Program Change makes the pedal save an edited patch (knob, sendpatch,
 edits by hand) under its old number, even with auto save off; `program` sends 51
 first to drop the edits (both tested on the B1Xon 1.30, 2026-12-30).
 `program N --fast` is the pedal's default way to change patches over MIDI (Program
 Change only, about 1 s faster): it saves edited changes to the old patch.
 `download` does NOT work: the pedal acks the read command but never sends data
 (use flashread). Each run ends with PC mode off (53) unless --stay-pcmode is given.
-
-UNTESTED (never run on our pedals; taken from SysExTones/g1on, a 2017 tool for
-the original G1on 0x63, fw 1.21): tuner. Also UNTESTED, from Ziddle's
-protocol.txt (ziddle-1795513829, rows classic-name-g1 / classic-level-g1, qualified
-for g1on-1.21, edit-buffer handlers; our OS handler not read): name, level.
 
 Every exchange is logged as hex to tools/probe_logs/.
 """
@@ -447,7 +442,7 @@ def describe_patch(u: bytes) -> list:
 
 def load_patch_file(path: Path) -> list:
     """The 128 packed patch bytes from a file: a `patch -o` dump (F0 52 00 dev 28
-    <128> F7), a `stored -o` dump (F0 52 00 dev 08 00 00 N 70 00 <128> <5 check> F7)
+    <128> F7), a `getpatch -o` dump (F0 52 00 dev 08 00 00 N 70 00 <128> <5 check> F7)
     or the 128 bytes alone. Returns a list of 7-bit values."""
     data = path.read_bytes()
     msgs = []
@@ -504,7 +499,7 @@ def main() -> None:
     fr.add_argument("--chunk", type=lambda s: int(s, 0), default=768)
     pt = sub.add_parser("patch", help="read the current (edit) patch, read-only (request 29)")
     pt.add_argument("-o", "--out", type=Path, help="save every reply as raw SysEx (F0 .. F7)")
-    st = sub.add_parser("stored", help="read saved patch N 0..99 without switching to it, read-only (request 09)")
+    st = sub.add_parser("getpatch", help="read saved patch N 0..99 without switching to it, read-only (request 09)")
     st.add_argument("number", type=int)
     st.add_argument("-o", "--out", type=Path, help="save the reply as raw SysEx (F0 .. F7)")
     kb = sub.add_parser("knob", help="set one parameter of the current patch live, not saved (31)")
@@ -520,15 +515,15 @@ def main() -> None:
     sub.add_parser("settings", help="global settings (tempo, tuner, rhythm, ...), read-only (request 2B)")
     sub.add_parser("patchinfo", help="number of patches and patch size, read-only (request 07)")
     sub.add_parser("status", help="status value, read-only (request 16)")
-    tn = sub.add_parser("tuner", help="UNTESTED: tuner on / off (MIDI CC 74)")
+    tn = sub.add_parser("tuner", help="tuner on / off (MIDI CC 74)")
     tn.add_argument("state", choices=("on", "off"))
-    nm = sub.add_parser("name", help="UNTESTED: rename the current patch, not saved (31 05)")
+    nm = sub.add_parser("name", help="rename the current patch, not saved (31 05)")
     nm.add_argument("text", help="up to 10 characters (A-Z a-z 0-9 space), padded with spaces")
-    lv = sub.add_parser("level", help="UNTESTED: patch level of the current patch, not saved (31 06 00)")
-    lv.add_argument("value", type=int, help="0..16383 (the stock range is not confirmed; see `patch`)")
+    lv = sub.add_parser("level", help="patch level of the current patch, not saved (31 06 00)")
+    lv.add_argument("value", type=int, help="0..120 (the pedal caps it at 120)")
     sp = sub.add_parser("sendpatch", help="send a whole patch to the edit buffer (28); a MIDI patch switch "
                                           "from another program can store it over the current patch")
-    sp.add_argument("file", type=Path, help="a `patch -o` / `stored -o` dump or 128 packed bytes")
+    sp.add_argument("file", type=Path, help="a `patch -o` / `getpatch -o` dump or 128 packed bytes")
     sp.add_argument("--yes", action="store_true",
                     help="required: replaces the current patch (unsaved edits lost, "
                          "the stored patch can be overwritten)")
@@ -544,7 +539,7 @@ def main() -> None:
     rc = 0
     try:
         pedal.identify()
-        if args.action in ("patch", "stored", "knob", "program", "current", "settings", "patchinfo", "status",
+        if args.action in ("patch", "getpatch", "knob", "program", "current", "settings", "patchinfo", "status",
                            "tuner", "sendpatch", "name", "level"):
             args.stay_pcmode = True     # 53 would reload the patch (see `patch`)
         else:
@@ -619,13 +614,13 @@ def main() -> None:
                     args.out.parent.mkdir(parents=True, exist_ok=True)
                     args.out.write_bytes(b"".join(b"\xF0" + bytes(r) + b"\xF7" for r in replies))
                     print(f"OK   {len(replies)} reply(s) -> {args.out}")
-            elif args.action == "stored":
+            elif args.action == "getpatch":
                 # 09 00 00 N -> 08 xx xx N xx xx <patch, packed as the 29 reply>
                 # (Ziddle's protocol table: classic-read-stored, no switch, no
                 # flash write). Editor mode (50) as for `patch`; 52/53 skipped so
                 # unsaved edits of the current patch stay.
                 if not 0 <= args.number <= 99:
-                    sys.exit("stored: patch 0..99")
+                    sys.exit("getpatch: patch 0..99")
                 pedal.cmd(0x50)
                 replies = [r for r in pedal.cmd(0x09, 0x00, 0x00, args.number)
                            if len(r) > 6 and r[3] == 0x08]
@@ -637,7 +632,7 @@ def main() -> None:
                     for line in describe_patch(bytes(pedal._unpack(r[9:137]))[:112]):
                         print("   " + line)
                 if not good:
-                    print(f"FAIL no stored-patch reply for {args.number}")
+                    print(f"FAIL no saved-patch reply for {args.number}")
                     rc = 1
                 elif args.out:
                     args.out.parent.mkdir(parents=True, exist_ok=True)
@@ -677,39 +672,41 @@ def main() -> None:
                 print(f"OK   program change {args.number} (sent)"
                       + ("; the pedal saves edited changes to the old patch" if args.fast else ""))
             elif args.action == "tuner":
-                # UNTESTED on our pedals. From SysExTones/g1on (original G1on 0x63,
+                # Tested on the B1Xon 1.30 (2026-12-30). From SysExTones/g1on (original G1on 0x63,
                 # fw 1.21): CC 74 on channel 1, 64 = on, 0 = off, with an identity
                 # request before "on" and after "off" ("needed for some reason").
                 # Ziddle's capture decoder also reads CC 74 >= 64 as tuner on. The
-                # identity before "on" is the one main() just sent. Handler not yet
-                # read in the OS disassembly. Ziddle protocol.txt (classic-tuner)
-                # lists the on value as 0x41, not 0x40 (both are >= 64); if 0x40
-                # does nothing on the pedal, try 0x41.
+                # identity before "on" is the one main() just sent. OS 1.21 handler
+                # 0xC0083840: a value of 64 or more opens the tuner screen, below 64
+                # closes it (Ziddle lists 0x41 for on: the same).
                 value = 0x40 if args.state == "on" else 0x00
                 pedal.outport.send(mido.Message("control_change", channel=0, control=74, value=value))
                 pedal._log(">> CC", [0xB0, 74, value])
                 if args.state == "off":
                     pedal.identify(tries=1)
-                print(f"OK   tuner {args.state} (CC 74 = {value}, sent; UNTESTED)")
+                print(f"OK   tuner {args.state} (CC 74 = {value}, sent)")
             elif args.action == "name":
-                # UNTESTED. Ziddle protocol.txt classic-name-g1 (g1on-1.21, buffer-edit):
+                # Ziddle protocol.txt classic-name-g1; OS 1.21 0xC00AF8E8 (RAM only).
+                # Tested on the B1Xon 1.30, also 0.1 s apart (no reply to wait for):
                 # 31 05 {position 0..9} {character u7} 00, one frame per character,
                 # editor mode first (50), like `knob`. No reply; read back with `patch`.
                 text = args.text
                 if len(text) > 10 or not all(c.isascii() and (c.isalnum() or c == " ") for c in text):
                     sys.exit("name: up to 10 characters, A-Z a-z 0-9 or space")
                 pedal.cmd(0x50)
+                pedal.timeout = 0.1
                 for pos, ch in enumerate(text.ljust(10)):
                     pedal.cmd(0x31, 0x05, pos, ord(ch), 0x00)
-                print(f"OK   name {text.ljust(10)!r} (sent; UNTESTED)")
+                print(f"OK   name {text.ljust(10)!r} (sent, not saved)")
             elif args.action == "level":
-                # UNTESTED. Ziddle protocol.txt classic-level-g1 (g1on-1.21, buffer-edit):
+                # Ziddle protocol.txt classic-level-g1; OS 1.21 0xC008B048, capped at 120.
+                # Tested on the B1Xon 1.30:
                 # 31 06 00 {level u7le 2}. Editor mode first (50). No reply.
-                if not 0 <= args.value < 1 << 14:
-                    sys.exit("level: 0..16383")
+                if not 0 <= args.value <= 120:
+                    sys.exit("level: 0..120")
                 pedal.cmd(0x50)
                 pedal.cmd(0x31, 0x06, 0x00, args.value & 0x7F, args.value >> 7)
-                print(f"OK   level {args.value} (sent; UNTESTED)")
+                print(f"OK   level {args.value} (sent, not saved)")
             elif args.action == "sendpatch":
                 # Works on the B1Xon 1.30. From SysExTones/g1on send.patch.py (original
                 # G1on 0x63, fw 1.21): 28 + the 128 packed patch bytes, the same
@@ -726,7 +723,7 @@ def main() -> None:
                 if not args.yes:
                     sys.exit("sendpatch replaces the current patch, and a MIDI patch switch from another "
                              "program can store it over the saved one: switch to a patch you don't need, keep a "
-                             "copy (stored N -o FILE), then re-run with --yes")
+                             "copy (getpatch N -o FILE), then re-run with --yes")
                 packed = load_patch_file(args.file)
                 glob = pedal.global_settings()
                 if glob is None:
