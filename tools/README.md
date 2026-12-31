@@ -7,15 +7,15 @@ effects in this repository.
 
 > **Experimental.** These tools write the pedal's flash without a
 > firmware update and without Zoom Effect Manager 2. They were tested on a
-> B1Xon only (with both G1Xon 1.21 and B1Xon 1.30 firmware). They don't
-> back up the pedal, and a bad delete or a full pedal can leave you with a
-> missing effect. To install effects normally, use
+> B1Xon only (with both G1Xon 1.21 and B1Xon 1.30 firmware). Run `backup`
+> before you write anything: a bad delete or a full pedal can leave you with
+> a missing effect, and no command restores a whole backup. To install effects normally, use
 > [Zoom Effect Manager 2](https://zoomeffectmanager.com/en/) (see the
 > [main README](../README.md#install)).
 
 | Script | What |
 |---|---|
-| `g1on_sysex.py` | List, upload and delete effect files; disk usage; raw flash read; read the current patch or a saved one; set a knob live; switch patches; read the current patch number and the global settings |
+| `g1on_sysex.py` | Full backup; list, upload, update and delete files; disk usage; raw flash read; read the current patch, a saved one or all of them; set a knob live; switch patches; read the current patch number and the global settings |
 | `g1on_keepalive.py` | Sends an identity request every N seconds so the pedal doesn't stop answering SysEx between tool runs |
 
 ## Setup
@@ -30,12 +30,15 @@ effects in this repository.
 ## `g1on_sysex.py`
 
 ```
+python -B tools/g1on_sysex.py backup [-o DIR]             # full backup: all patches and all files
 python -B tools/g1on_sysex.py list                        # files on the pedal, with sizes
 python -B tools/g1on_sysex.py usage                       # flash size and bytes available
 python -B tools/g1on_sysex.py upload path/NAME.ZDL --yes  # write a file
+python -B tools/g1on_sysex.py update path/NAME.ZDL --yes  # replace a file (delete + write)
 python -B tools/g1on_sysex.py delete NAME.ZDL --yes       # delete a file
 python -B tools/g1on_sysex.py patch [-o patch.syx]        # read the current patch
 python -B tools/g1on_sysex.py getpatch N [-o saved.syx]   # read saved patch N without switching
+python -B tools/g1on_sysex.py getpatches [-o DIR]         # read all 100 saved patches into a folder
 python -B tools/g1on_sysex.py knob SLOT PARAM VALUE       # set a knob of the current patch live
 python -B tools/g1on_sysex.py program N [--fast]          # switch to patch N (0..99)
 python -B tools/g1on_sysex.py current                     # number of the current patch
@@ -48,22 +51,43 @@ python -B tools/g1on_sysex.py flashread ADDR LENGTH -o out.bin   # raw flash rea
 ```
 
 Options before the command: `--port NAME`, `--timeout S` (reply wait,
-default 1 s), `-v` (print the SysEx traffic), `--stay-pcmode`.
+default 1 s), `-v` (print the SysEx traffic), `--stay-pcmode`, `--pcmode`.
 
 Every run asks for the pedal's identity first and prints the device byte
 and firmware (`Zoom device 0x66, firmware 1.30`). Every exchange is
 logged as hex to `tools/probe_logs/`.
 
-### Files: `list`, `usage`, `upload`, `delete`
+### Full backup: `backup`
 
-- Names on the pedal are upper case; `upload` upper-cases a `.ZDL` name.
-- `upload` refuses a file that is already on the pedal: **updating an
-  effect means delete, then upload.** It also refuses when the flash has
+Reads everything and changes nothing on the pedal. It writes a new folder,
+`pedal_backup/backup_DATE_TIME` or the one given with `-o` (must be new or
+empty):
+
+| In the folder | Content |
+|---|---|
+| `patches/` | all 100 saved patches, as `getpatches` writes them |
+| `files/` | every file on the pedal (effects, effect list, samples, captures) |
+| `fs.bin` | the raw image of the flash file area the files come from |
+| `list.txt` | the pedal's own list of names and sizes |
+
+Every file is compared with that list; a file that doesn't fit is reported
+with `FAIL`. Nothing is written if reading stops half way. Save your edits
+first: for the current patch the pedal may send the edited version. There
+is no command that restores a whole backup: send a patch with `sendpatch`,
+write a file with `upload` or `update`.
+
+### Files: `list`, `usage`, `upload`, `update`, `delete`
+
+- Effect names on the pedal are upper case; `upload` and `update` upper-case a
+  `.ZDL` name. Other files (`.AMP`, `.WAV`, `.BIN`) keep the name as it is.
+- `upload` refuses a file that is already on the pedal. **To replace one use
+  `update`**: it checks the free space first, deletes the old copy and writes
+  the new one in one go. Both refuse when the flash has
   too few free blocks (files take 4,090-byte blocks). After writing it
   checks the size in the listing and prints `OK` or `FAIL`. A failed upload
   deletes its partial file.
 - `delete` prints `OK` only when the pedal acked and the file is gone.
-- Both need `--yes`.
+- `upload`, `update` and `delete` need `--yes`.
 - **At most 200 files** on the pedal, every file counted (also
   `FLST_SEQ.ZDT`). A 201st upload is refused before any data is sent.
 - **A new effect type doesn't show up** until the effect list is rebuilt:
@@ -71,11 +95,20 @@ logged as hex to `tools/probe_logs/`.
   pedal. It writes a new list at the restart. Back that file up first if
   you want to keep your own effect order. Updating an effect that is
   already installed doesn't need this.
-- These commands end with "PC mode off" (`53`), which reloads the current
-  patch from flash: **save the patch first**, or unsaved edits are lost
-  (`--stay-pcmode` leaves PC mode on).
+- `upload`, `update` and `delete` switch PC mode on (`52`) and off (`53`).
+  Each makes the pedal load the current patch again: **save the patch
+  first**, or unsaved edits are lost (`--stay-pcmode` leaves PC mode on).
+- **Before writing files, switch to a patch with a few small effects.** With
+  several big effects in the current patch the pedal sometimes crashes at
+  such a reload (seen on the B1Xon 1.30: screen stuck in PC mode, everything
+  dead until it is unplugged). Leave such a patch with the footswitch:
+  `program N` reloads it first. Several files in one command cost two reloads
+  together, not two each.
+- `backup`, `list`, `usage` and `flashread` run without PC mode, so they don't reload
+  the patch. If the pedal doesn't answer that way, they switch PC mode on as
+  before; `--pcmode` does so from the start.
 
-### Patches: `patch`, `getpatch`, `knob`, `program`
+### Patches: `patch`, `getpatch`, `getpatches`, `knob`, `program`
 
 - `patch` prints the current patch as the pedal sends it (editor mode
   `50`, then request `29`) and saves it with `-o`. It keeps unsaved edits.
@@ -86,6 +119,13 @@ logged as hex to `tools/probe_logs/`.
   the edited version) prints saved patch N (0..99) without switching to it (editor
   mode `50`, then request `09 00 00 N`) and saves it with `-o`. It keeps
   unsaved edits.
+- `getpatches` reads all 100 saved patches the same way, checks each one's check
+  bytes and goes on as soon as a patch has arrived. It writes `00.syx` ..
+  `99.syx` (same format as `getpatch -o`) and `ALL.syx` (all in one file) into
+  a new folder, `pedal_backup/patches_DATE_TIME` or the one given with `-o`
+  (must be new or empty). Nothing is written if a patch can't be read. Save
+  your edits first: for the current patch the pedal may send the edited
+  version. Tested on the B1Xon 1.30 (100 patches in 2.4 s).
 - `knob SLOT PARAM VALUE` sets one parameter of the current patch live, as
   if the knob had been turned: slot 0..4, param 0 = on/off, 2..10 =
   knobs 1..9 (1 = effect type is refused). The value is the knob's step
@@ -195,7 +235,7 @@ What the tools send (`ZOOM` = `52 00 dd`, dd = the device byte):
 | Message | Use |
 |---|---|
 | `7E 7F 06 01` | Identity request; the reply gives the device byte and firmware |
-| `52` / `53` | PC mode on / off (`53` reloads the current patch) |
+| `52` / `53` | PC mode on / off (both reload the current patch; only for writing files) |
 | `50` / `51` | Editor mode on / off (`51` reloads the current patch) |
 | `60 25` / `60 26` / `60 27` | File search first / next / end (list) |
 | `60 29` | Flash size and bytes available |

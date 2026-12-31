@@ -290,9 +290,9 @@ found yet.
   on the G1on family (B1Xon 1.30). Patches on the original MS pedals keep
   only 10 bits of it, so stay at 1023 or below for an effect meant for both.
 
-## Reading a file from an effect (G1on family)
+## Reading a file from an effect
 
-Tested on a B1Xon 1.30 with DrumBox 2 (`src/drumbox2/drumfile.h`); G1on, G1Xon and B1on should behave the same (shared OS image), untested. MS pedals have the functions elsewhere (not looked for).
+Tested on a B1Xon 1.30 with DrumBox 2 (`src/drumbox2/drumfile.h`); G1on, G1Xon and B1on should behave the same (shared OS image), untested. MS pedals: see the table at the end of this section.
 
 - **Two OS functions are enough** (fixed addresses; compare their first code words before calling):
 
@@ -308,6 +308,22 @@ Tested on a B1Xon 1.30 with DrumBox 2 (`src/drumbox2/drumfile.h`); G1on, G1Xon a
 - **Guard the power-on:** a load that hangs in `_init` would hang the pedal at every start. DrumBox 2 doesn't load there while the CPU's time counter is below 2^32 cycles (TSCH = 0, ~24 s at 180 MHz).
 - The file's data lives in the effect's `ctx[3]` memory, so it doesn't count towards the load limit. It takes flash blocks and one of the 200 file slots like an effect.
 - A call through a function pointer compiled with `--opt_for_space=3` goes through `__c6xabi_call_stub`, which the pedal's runtime doesn't have: compile that function with `--opt_for_space=1` (`FUNCTION_OPTIONS`).
+
+The MS pedals have lookup, open, read and close with the same arguments at other addresses. `src/common/zfile/zfile.h` picks them by firmware. The MS columns are tested in an emulator only, not on a real MS pedal:
+
+| | G1on family 1.21 | MS-70CDR 2.10 | MS-50G 3.10 | MS-60B 2.10 |
+|---|---|---|---|---|
+| lookup (size) | `0xC00BF320` | `0xC00D9620` | `0xC00D9BC0` | `0xC00C9DC0` |
+| open | `0xC00AB418` | `0xC00C85CC` | `0xC00C834C` | `0xC00B8C0C` |
+| read | `0xC00AB230` | `0xC00C83F0` | `0xC00C8170` | `0xC00B8A30` |
+| close | `0xC00AB4F8` | `0xC00C86AC` | `0xC00C842C` | `0xC00B8CEC` |
+| file list | `0xC00642A2` | `0xC0089AA2` | `0xC0089AA2` | `0xC0079BB2` |
+
+- **Keep the stack flat:** a patch loaded over USB (PC mode on / off, editor mode off, a Program Change) runs `_init` and the edit handlers in the OS's MIDI task, which has only 2,048 bytes of stack. On the B1Xon the pedal's own patch loads left about 240 of them. The first Vampire opened its files ~210 bytes further down its own calls, and the pedal went dead at such a load (screen stuck, no SysEx, only a replug helped); an overflow is the likely cause, it can't be read afterwards. Now the edit handler calls `zf_load` directly, with everything in one struct: ~160 bytes less, about 100 left, and 15 switches in a row worked. A rare interrupt at the deepest moment could still be too much. Test such an effect with patch loads over USB, not only with the footswitch.
+- **A long file can be read in part:** `read` with fewer bytes than the file has, then `close`.
+- **The file list is in RAM** (`zf_find` in `zfile.h`; the B1Xon on hardware, MS in an emulator): a u16 with the number of slots (200, free ones included), 0x16 bytes behind it the entries of 32 bytes: +10 = 1 and +11 not 0 for a used one, +12 size (u32), +16 name (12 characters, zero filled). The OS compares names byte by byte, so `cab.wav` and `CAB.WAV` are two files.
+- **Loading at power-on works on the B1Xon:** `_init` of a patch that is open at start can read files (Vampire, one capture and one cabinet). Not tried on an MS pedal.
+- **A knob that shows file names** (Vampire): value = place in the list << 8 | an 8-bit code of the name, in one of the first three knobs (13 bits). The edit handler takes a small change as one step and writes the new file's value back into the OS's knob table and patch record. A run-time maximum below a saved value isn't safe: the patch load turns such a value into 0.
 
 ## Buttons: reading them and stopping their stock action
 
@@ -372,22 +388,25 @@ An effect can read the MIDI bytes that arrive over USB and can send USB MIDI of 
 
 `tools/g1on_sysex.py` (experimental, development use; see
 `tools/README.md`) lists, deletes and
-uploads single effects over USB MIDI SysEx, without a firmware update and
-without Zoom Effect Manager 2. File names on the pedal are upper case. Updating an effect means delete + upload.
+uploads single files over USB MIDI SysEx, without a firmware update and
+without Zoom Effect Manager 2. Effect names on the pedal are upper case. Updating an effect means delete + upload
+(`update` does both). `backup` reads all patches and files.
 It also reads the current patch (`patch`: editor mode `50`, then request
 `29`) and sets one parameter live (`knob`: `31` slot, param, value low and
 high 7 bits; param 0 on/off, 2..10 knobs 1..9). Both keep unsaved edits;
-`51` (editor mode off) and `53` (PC mode off) reload the patch and drop them.
-`program N` switches to patch N (0..99) with a plain MIDI Program Change
-(any channel; no editor mode needed, nothing written to flash, unsaved
-edits dropped; not while an effect has made the OS ignore Program Change, see above). Switch to a patch without custom effects before a replug,
+`51` (editor mode off), `52` and `53` (PC mode on / off) reload the patch and drop them.
+Listing and flash reads work without PC mode, so they need no reload; only writing files does.
+With several big effects in the patch such a reload sometimes crashed the B1Xon: write files on a patch with a few small ones.
+`program N` switches to patch N (0..99) with `51`, which drops unsaved edits, and a
+MIDI Program Change (any channel). A Program Change alone makes the pedal save an edited patch under
+its old number, even with auto save off (B1Xon 1.30). It doesn't work while an effect has made the OS ignore Program Change, see above. Switch to a patch without custom effects before a replug,
 so the pedal can't boot into an effect that fails to load.
 `tools/g1on_keepalive.py` pings the pedal in the background.
 
 **`sendpatch` can overwrite a stored patch.** It is meant to change only the
 edit buffer, but on the B1Xon 1.30 (auto save off) a sent patch followed by a
-Program Change ended up stored in the patch number that was current. The
-cause is not known. Use it only on a patch you don't need.
+Program Change ended up stored in the patch number that was current: the
+Program Change saves it like any other edit. Use it only on a patch you don't need.
 
 - After a few minutes idle, or after a 4 KB SysEx reply, the pedal can stop
   answering SysEx. Only a **physical replug** wakes it; a Windows device

@@ -53,7 +53,7 @@ You need a check only when the effect reads or calls fixed firmware addresses:
 | Reading USB MIDI input (G1on family tested) | The OS's receive ring, its write index; OS-specific addresses, see below |
 | Sending USB MIDI from an effect (G1on family tested) | CPPI queues 28 / 22, the DMA scheduler words, the OS's endpoint records; OS-specific addresses, see below |
 | Reading the MS pedals' knob pushes and footswitch | 1 ms scan word, handler table entries, one code word; emulator only, see below |
-| Loading a file from the pedal's flash (G1on family tested) | Two OS functions, called from a knob handler or `_init`, never from the audio function; see `HARDWARE-NOTES.md`, "Reading a file from an effect" |
+| Loading a file from the pedal's flash (G1on family tested, MS pedals in an emulator only) | OS functions, called from a knob handler or `_init`, never from the audio function; see `HARDWARE-NOTES.md`, "Reading a file from an effect" |
 | Making the OS ignore a Program Change from USB | The MIDI parser's Program Change branch word + cache flush; see below |
 
 How the check works:
@@ -130,11 +130,14 @@ Details and the steps in `HARDWARE-NOTES.md` ("USB MIDI from an effect"). Readin
 | USB endpoint records (TX channel 0; RX = +0xAA0; stride 680) | 0xC0095604 | 0xC0095604 | 0xC0085714 | 0xC0070F00 |
 | Knob push / footswitch word, 1 ms scan (active low: bit 0 footswitch, bit 1 knob 1) | 0xC009DF7C | 0xC009DF7C | 0xC008DE64 | — |
 | Knob 1 press compare in the UI loop (16-bit, stock 0x4033 -> ignore 0xE033) | 0xC00ACE70 | 0xC00ACF94 | 0xC009CD34 | — |
-| File lookup `(name, int *size)` / load whole file `(name, buffer, int *size)` | not looked for | not looked for | not looked for | 0xC00BF320 / 0xC00B75E0 |
+| File lookup `(name, int *size)` | 0xC00D9620 | 0xC00D9BC0 | 0xC00C9DC0 | 0xC00BF320 |
+| File open / read / close (arguments in `src/common/zfile/zfile.h`) | 0xC00C85CC / 0xC00C83F0 / 0xC00C86AC | 0xC00C834C / 0xC00C8170 / 0xC00C842C | 0xC00B8C0C / 0xC00B8A30 / 0xC00B8CEC | 0xC00AB418 / 0xC00AB230 / 0xC00AB4F8 |
+| Load whole file `(name, buffer, int *size)` | not looked for | not looked for | not looked for | 0xC00B75E0 |
+| File list in RAM (layout in `HARDWARE-NOTES.md`) | 0xC0089AA2 | 0xC0089AA2 | 0xC0079BB2 | 0xC00642A2 |
 | Fingerprint words | `Event_post` starts `27773577 85778677` (LM_DINO checks 18 more words) | — | — | `0xC00B05C0..D0` = `27773577 85778677 B64631F7 02C53A2B 01C50628`; `0xC009B278` = `0200736D`, `0xC009B280` = `10089013`, `0xC008B318` = `02C65A28`, `0xC008B320` = `02104CA0` |
 
 The MS-50G and MS-60B columns were found in the official updaters by matching the code that uses each MS-70CDR address; they are not tested on those pedals.
 
-The button, Program Change and USB MIDI rows are tested on the B1Xon 1.30 for the G1on column only. The MS columns come from the images; the addresses that ZoomCraft (buttons, knob pushes, footswitch) and MidiGate (Program Change, USB MIDI) use also worked in an emulator with each stock firmware, not on a pedal. The file functions are tested on the B1Xon 1.30.
+The button, Program Change and USB MIDI rows are tested on the B1Xon 1.30 for the G1on column only. The MS columns come from the images; the addresses that ZoomCraft (buttons, knob pushes, footswitch) and MidiGate (Program Change, USB MIDI) use also worked in an emulator with each stock firmware, not on a pedal. The file functions and the file list are tested on the B1Xon 1.30; their MS columns worked in an emulator only (Vampire).
 
 The G1on column is hardware-tested (G1Xon 1.21; `Event_post`, event object, redraw bit, selected effect and fingerprint also on B1Xon 1.30) except `Event_pend` / `Semaphore_pend` and LCD send (static analysis). The MS-70CDR column comes from LM_DINO's table and matches the 2.10 updater, but was not tested on hardware here.

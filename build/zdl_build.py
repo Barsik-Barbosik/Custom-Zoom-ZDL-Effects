@@ -50,11 +50,11 @@ def encode_rle(c) -> bytes:
 
 
 def compile_c(src: Path, obj: Path, include: list[Path] = (), defines: list[str] = (),
-              space: int = 1) -> None:
+              space: int = 1, flags: list[str] = ()) -> None:
     ti = find_ti_root()
     cflags = ["--c99", "--opt_level=2", f"--opt_for_space={space}", "--disable_push_pop",
               "-mv6740", "--abi=eabi", "--mem_model:data=far", f"--include_path={ti}/include",
-              *[f"--include_path={p}" for p in include], *[f"--define={d}" for d in defines]]
+              *[f"--include_path={p}" for p in include], *[f"--define={d}" for d in defines], *flags]
     subprocess.run([str(ti / "bin" / "cl6x"), *cflags, "-c", str(src), f"--output_file={obj}"],
                    check=True, cwd=obj.parent)
     for junk in ("compiler.opt", "linker.cmd"):

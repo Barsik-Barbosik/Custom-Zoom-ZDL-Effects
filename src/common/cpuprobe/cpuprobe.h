@@ -38,8 +38,10 @@
 #define CP_DO_PRAGMA(x) _Pragma(#x)
 #define CP_EXPAND_PRAGMA(x) CP_DO_PRAGMA(x)
 
+#ifndef CP_WIN
 #define CP_WIN      8192u               /* calls per report (power of 2) */
 #define CP_WIN_SH   13u
+#endif
 #define CP_REC      0x1181B160u         /* G1on family record rows */
 #define CP_NSLOT    5u
 #define CP_FLOPPY   ((7u << 24) | 530u)
@@ -70,10 +72,17 @@ static void cp_write(volatile CpMeter *m, uint32_t f)
     if (s >= CP_NSLOT) return;
     pk = (m->peak >> 4) * 3212u >> 16;  /* cycles * 100 / 32,653 */
     mn = ((m->sum >> CP_WIN_SH) >> 4) * 3212u >> 16;
+#ifndef CP_SPLIT
     if (pk > 127u) pk = 127u;
     if (mn > 63u) mn = 63u;
+#endif
     r = (volatile uint32_t *)(uintptr_t)(CP_REC + 44u * s + 4u);   /* word 1; knob k = word 1 + k */
+#ifdef CP_SPLIT                         /* two fields, no caps: mean % in f - 1, peak % in f */
+    r[f - 1u] = mn > 255u ? 255u : mn;
+    r[f] = pk > 255u ? 255u : pk;
+#else
     r[f] = pk << 6 | mn;
+#endif
     r[9] = m->period >> 8;
 }
 

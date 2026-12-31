@@ -368,3 +368,25 @@ Same bench, a bass and a three-note chord struck again and again (5 strums, a ga
   far below the load limit has no reason to be built for size. Check for `DINT` / `RINT` again after
   such a change: a small `while (note >= 12)` loop got them (now a multiply and a shift).
 - Skip a sine for an LFO whose depth is 0.
+
+## 13. A neural network (Vampire's NAM captures)
+
+`src/vampire/a2net.h`: 23 layers, 1,871 weights, in cycles per 8-sample call from an emulator bench:
+
+| Step | Cycles at 44.1 kHz |
+|---|---|
+| First kernel, usual flags | 48,100 |
+| Same, with `--fp_mode=strict --fp_reassoc=off` | 22,400 |
+| Own kernel, same flags | 17,970 |
+
+- **Try `--fp_mode=strict --fp_reassoc=off` when a loop of float sums doesn't pipeline.** Without them the
+  compiler reorders the sums, and the network's main loops didn't pipeline.
+- **Starting a loop costs as much as several samples.** So a block is the samples of two calls, and each call
+  runs half of the layers: longer loops, half as many starts, for a delay of 16 samples.
+- Three filter taps per pass, weights in registers: 27 multiplications in 14 cycles, short enough for the loop
+  buffer, so no `DINT` / `RINT`. All six taps in one loop found no schedule.
+- A layer writes straight into the next one's ring, and the slots behind a ring's end repeat its start: no copy,
+  no wrap test.
+- **The place in memory counts, and the bench doesn't show it.** With the weights in another place the same code
+  took 85 % instead of 70 % on the B1Xon, probably the cache. Vampire now copies the active capture to one fixed place.
+- The gain in a full run (emulated MS-70CDR) was 14 %, not the bench's 21 %. Measure on the pedal.

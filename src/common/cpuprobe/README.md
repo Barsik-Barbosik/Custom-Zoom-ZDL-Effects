@@ -18,9 +18,19 @@ Build an effect with `--cpuprobe` (SongBox, DrumBox, MelodyBox, SndBank):
 | MelodyBox | 3 |
 | SndBank | 8 |
 
+Vampire has `--probe` instead: it writes into its own slot, not a Floppy,
+field 7 = mean %, 8 = peak %, every 1,024 calls (~0.19 s).
+
 Each field holds `peak % << 6 | mean %` (peak 0..127, mean 0..63). Field 9
 gets the measured call period / 256, a rough check of the scale (127 at
 180 MHz). Several probes can run in one patch, each in its field.
+
+Options, defined before the include:
+
+| Define | What |
+|---|---|
+| `CP_WIN`, `CP_WIN_SH` | Calls per report (a power of 2) and its log2; default 8,192 and 13 |
+| `CP_SPLIT` | Mean % in field `CP_FIELD` - 1 and peak % in `CP_FIELD`, each up to 255, for loads over 63 % mean or 127 % peak |
 
 MelodyBox also has `--cpuparts`: its audio call in 8 parts, fields 1..8
 (entry, MIDI out + knob lock, storage, DrumBox + SongBox clock, knobs,

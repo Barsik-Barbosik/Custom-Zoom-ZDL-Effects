@@ -6,14 +6,17 @@ Normal mode (no firmware update). The device byte is auto-detected
 Every SysEx is sent from a worker thread with a timeout: on Windows a send to a pedal that has stopped reading blocks in the driver until
 the pedal is replugged, so we report it instead of hanging.
 
+    python -B tools/g1on_sysex.py backup [-o DIR]                 # everything: 100 patches, all files, raw image; read-only
     python -B tools/g1on_sysex.py list
     python -B tools/g1on_sysex.py usage
     python -B tools/g1on_sysex.py delete NAME.ZDL --yes
     python -B tools/g1on_sysex.py upload path/NAME.ZDL --yes
-    python -B tools/g1on_sysex.py flashread 0xA5000 3231744 -o fs.bin   # raw flash (backup)
+    python -B tools/g1on_sysex.py update path/NAME.ZDL --yes      # delete the old copy + upload, one PC mode session
+    python -B tools/g1on_sysex.py flashread 0xA5000 3231744 -o fs.bin   # raw flash
     python -B tools/g1on_sysex.py download NAME.ZDL [-o DIR]      # does not work on G1Xon
     python -B tools/g1on_sysex.py patch [-o patch.syx]            # current patch rows (50 + 29), keeps unsaved edits
     python -B tools/g1on_sysex.py getpatch N [-o saved.syx]       # saved patch N (50 + 09), no switch, keeps unsaved edits
+    python -B tools/g1on_sysex.py getpatches [-o DIR]             # all 100 saved patches (50 + 09 each), keeps unsaved edits
     python -B tools/g1on_sysex.py knob SLOT PARAM VALUE           # set a knob live (50 + 31), not saved
     python -B tools/g1on_sysex.py program N [--fast]              # switch to patch N (51 + MIDI Program Change), drops unsaved edits
     python -B tools/g1on_sysex.py current                         # current patch number (50 + 33)
@@ -33,7 +36,13 @@ first to drop the edits (both tested on the B1Xon 1.30, 2026-12-30).
 `program N --fast` is the pedal's default way to change patches over MIDI (Program
 Change only, about 1 s faster): it saves edited changes to the old patch.
 `download` does NOT work: the pedal acks the read command but never sends data
-(use flashread). Each run ends with PC mode off (53) unless --stay-pcmode is given.
+(use flashread).
+
+PC mode on (52) and off (53) each make the pedal load the current patch again, and a
+patch with several big effects can crash it there (the MIDI task's stack). So list,
+usage, flashread and download run without PC mode (--pcmode = with it, also used when
+the pedal doesn't answer without), and `update` does delete + upload in one session.
+Writing runs end with 53 unless --stay-pcmode is given.
 
 Every exchange is logged as hex to tools/probe_logs/.
 """
@@ -42,6 +51,7 @@ from __future__ import annotations
 import argparse
 import binascii
 import os
+import re
 import sys
 import threading
 import time
@@ -56,6 +66,8 @@ except ImportError:
 HERE = Path(__file__).resolve().parent
 LOG_DIR = HERE / "probe_logs"
 DEFAULT_OUT = HERE.parent / "pedal_backup"
+# File system in the SPI flash: 4,096-byte blocks, file table copies at blocks 3, 5, 7, 9, data from block 10.
+FS_BASE, FS_BLOCK, FS_FIRST_DATA, FS_MAGIC = 0xA5000, 4096, 10, b"\x55\xAA\x00\x01"
 ZOOM = 0x52
 
 
@@ -89,10 +101,11 @@ class Pedal:
         if self.verbose:
             print("   " + line[:120])
 
-    def xfer(self, data, quiet: float = 0.05, others: list | None = None) -> list:
+    def xfer(self, data, quiet: float = 0.05, others: list | None = None, until=None) -> list:
         """Send one SysEx, return every SysEx reply (stops `quiet` s after the last one).
 
         Other replies (e.g. Program Change) go to `others` when it is given.
+        `until(reply)`: stop at once after the first reply it accepts.
         """
         for m in self.inport.iter_pending():
             if m.type == "sysex":
@@ -117,6 +130,8 @@ class Pedal:
                 if m.type == "sysex":
                     self._log("<<", m.data)
                     replies.append(list(m.data))
+                    if until and until(replies[-1]):
+                        return replies
                     got = True
                 elif others is not None:
                     self.log.write(f"<< {m.hex()}\n")
@@ -129,11 +144,11 @@ class Pedal:
             self.log.write("   (no reply)\n")
         return replies
 
-    def cmd(self, *body, name: str | None = None) -> list:
+    def cmd(self, *body, name: str | None = None, until=None) -> list:
         data = [ZOOM, 0x00, self.dev, *body]
         if name is not None:
             data += [ord(c) for c in name] + [0x00]
-        return [r for r in self.xfer(data) if r[:3] == [ZOOM, 0x00, self.dev]]
+        return [r for r in self.xfer(data, until=until) if r[:3] == [ZOOM, 0x00, self.dev]]
 
     # --- session -----------------------------------------------------------
 
@@ -160,14 +175,21 @@ class Pedal:
         raise RuntimeError("no Zoom identity reply (try replugging the pedal)")
 
     def pcmode(self, on: bool) -> None:
-        self.cmd(0x52 if on else 0x53)   # not acked on G1Xon fw 1.21
+        if not on:
+            time.sleep(0.05)    # a pedal hung on a 53 sent right after a reply (once; cause not proven)
+        self.cmd(0x52 if on else 0x53)   # not acked on G1Xon fw 1.21; 52 with PC mode on does nothing
 
     # --- file protocol (zoomzt2.py) -----------------------------------------
 
     def find(self, first: bool, pattern: str = "*"):
-        for r in self.cmd(0x60, 0x25 if first else 0x26, 0x00, 0x00, name=pattern):
-            if len(r) >= 34 and r[4] == 0x04:
-                name = bytes(r[14:29]).split(b"\0")[0].decode("ascii", "replace")
+        # One reply per request: go on as soon as it is in.
+        def match(r):
+            return len(r) >= 34 and r[3] == 0x60 and r[4] == 0x04
+
+        for r in self.cmd(0x60, 0x25 if first else 0x26, 0x00, 0x00, name=pattern, until=match):
+            if match(r):
+                # 8.3: a 12-character name has no 00 after it, but leftover bytes
+                name = bytes(r[14:26]).split(b"\0")[0].decode("ascii", "replace")
                 size = sum(r[29 + i] << (7 * i) for i in range(5))
                 return name, size
         return None
@@ -206,8 +228,12 @@ class Pedal:
         """
         if not 0 < length <= 0x1000 or addr + length > 0x400000:
             raise ValueError("length 1..4096 within the 4 MiB flash")
-        for r in self.cmd(0x60, 0x30, *self._u35(addr), *self._u35(length)):
-            if len(r) > 15 and r[4] == 0x04 and r[5] == 0x30:
+        # One reply per request: go on as soon as it is in.
+        def match(r):
+            return len(r) > 15 and r[3] == 0x60 and r[4] == 0x04 and r[5] == 0x30
+
+        for r in self.cmd(0x60, 0x30, *self._u35(addr), *self._u35(length), until=match):
+            if match(r):
                 n = r[8] | (r[9] << 7)
                 block = self._unpack(r[10:-5])[:n]
                 crc = r[-5] | (r[-4] << 7) | (r[-3] << 14) | (r[-2] << 21) | ((r[-1] & 0x0F) << 28)
@@ -229,13 +255,14 @@ class Pedal:
         try:
             for off in range(0, len(data), 512):
                 chunk = data[off:off + 512]
-                chk = self.cmd(0x60, 0x05, 0x00)
+                # One reply per request: go on as soon as the good one is in.
+                chk = self.cmd(0x60, 0x05, 0x00, until=lambda r: r[3:] == self.CHECK_OK)
                 if not any(r[3:] == self.CHECK_OK for r in chk):
                     raise IOError(f"status check before offset {off} failed: {[bytes(r).hex(' ') for r in chk]}")
                 crc = binascii.crc32(chunk) ^ 0xFFFFFFFF
                 body = ([0x60, 0x23, 0x40, 0, 0, 0, 0] + self._u35(len(chunk))
                         + list(self._pack(chunk)) + self._u35(crc) + [0x00])
-                rep = self.cmd(*body)
+                rep = self.cmd(*body, until=lambda r: len(r) > 4 and r[3] == 0x60 and r[4] == 0x04)
                 if not rep or rep[0][4] != 0x04:
                     raise IOError(f"write at offset {off} refused: {[bytes(r).hex(' ') for r in rep]}")
                 if progress:
@@ -285,6 +312,24 @@ class Pedal:
             if len(r) > 5 and r[3] == 0x2A:
                 return unpack_globals(bytes(self._unpack(r[4:]))[:16])
         return None
+
+    def saved_patch(self, number: int) -> list:
+        """The 08 reply (without F0 / F7) with saved patch `number`, checked.
+
+        Editor mode (50) must be on. Returns as soon as the reply is in, without
+        the usual wait for more. A damaged reply is asked for once more; no reply
+        is not (sends to a deaf pedal pile up in the driver).
+        """
+        def match(r):
+            return len(r) > 6 and r[3] == 0x08 and r[6] == number
+
+        for _ in range(2):
+            hits = [r for r in self.cmd(0x09, 0x00, 0x00, number, until=match) if match(r)]
+            if not hits:
+                raise IOError(f"no reply for patch {number}")
+            if saved_patch_ok(hits[0]):
+                return hits[0]
+        raise IOError(f"patch {number}: damaged reply (length or check bytes)")
 
     def patch_format(self) -> tuple | None:
         """(number of patches, bytes per patch): 07 is answered with 06 + two 14-bit values."""
@@ -440,6 +485,54 @@ def describe_patch(u: bytes) -> list:
     return lines
 
 
+def fs_length(head: bytes) -> int:
+    """Bytes of the file system, from its first 16 bytes (block count at offset 8)."""
+    if head[:4] != FS_MAGIC:
+        raise IOError(f"no Zoom file system at {FS_BASE:#x} in the flash")
+    return int.from_bytes(head[8:10], "little") * FS_BLOCK
+
+
+def fs_table(image: bytes) -> list:
+    """[(name, first block, size)] from the main file table of a file system image."""
+    copies = [p for p in (FS_BLOCK * (3 + 2 * i) for i in range(4)) if image[p + 1] == 0xA5 and image[p + 5] == 0xFF]
+    pos = next((p for p in copies if image[p + 4] == 0xFF), copies[0] if copies else None)
+    if pos is None:
+        raise IOError("file table not found in the flash image")
+    out = []
+    for o in range(pos + 8, pos + 2 * FS_BLOCK - 31, 32):
+        if image[o:o + 8] == b"\xFF" * 8 or image[o + 3] == 0:     # unused, or a deleted file (FF -> 00)
+            continue
+        name = image[o + 8:o + 20].split(b"\0")[0].decode("latin-1")
+        if name:
+            out.append((name, int.from_bytes(image[o:o + 2], "little"), int.from_bytes(image[o + 4:o + 8], "little")))
+    return out
+
+
+def fs_file(image: bytes, block: int, size: int) -> bytes:
+    """One file: blocks of 6 bytes (previous, next, bytes used) + data. Raises IOError on a broken chain."""
+    out, prev = bytearray(), 0xFFFF
+    while block != 0xFFFF:
+        at = FS_BLOCK * (FS_FIRST_DATA + block)
+        if at + FS_BLOCK > len(image):
+            raise IOError(f"block {block} outside the file system")
+        back, following, used = (int.from_bytes(image[at + i:at + i + 2], "little") for i in (0, 2, 4))
+        if used > FS_BLOCK - 6 or len(out) + used > size or not used or (out and back != prev):
+            raise IOError(f"broken block chain at block {block}")
+        out += image[at + 6:at + 6 + used]
+        prev, block = block, following
+    if len(out) != size:
+        raise IOError(f"chain ends after {len(out)} of {size} bytes")
+    return bytes(out)
+
+
+def saved_patch_ok(r: list) -> bool:
+    """Check an 08 reply: 52 00 dev 08 00 00 N 70 00 <128 packed> <5 check bytes>."""
+    if len(r) != 142 or r[7:9] != [0x70, 0x00]:
+        return False
+    u = bytes(Pedal._unpack(r[9:137]))
+    return len(u) == 112 and Pedal._u35(binascii.crc32(u) ^ 0xFFFFFFFF) == r[137:142]
+
+
 def load_patch_file(path: Path) -> list:
     """The 128 packed patch bytes from a file: a `patch -o` dump (F0 52 00 dev 28
     <128> F7), a `getpatch -o` dump (F0 52 00 dev 08 00 00 N 70 00 <128> <5 check> F7)
@@ -473,6 +566,78 @@ def load_patch_file(path: Path) -> list:
     return list(packed)
 
 
+def read_patches(pedal: Pedal) -> list:
+    """All 100 saved patches as SysEx messages (F0 .. F7); prints their names. Editor mode (50) must be on."""
+    msgs = []
+    for n in range(100):
+        r = pedal.saved_patch(n)
+        msgs.append(b"\xF0" + bytes(r) + b"\xF7")
+        u = bytes(pedal._unpack(r[9:137]))
+        print(f"{n:3d}  " + bytes(b if 0x20 <= b < 0x7F else 0x20 for b in u[101:111]).decode())
+    return msgs
+
+
+def write_patches(outdir: Path, msgs: list) -> None:
+    outdir.mkdir(parents=True, exist_ok=True)
+    for n, m in enumerate(msgs):
+        (outdir / f"{n:02d}.syx").write_bytes(m)
+    (outdir / "ALL.syx").write_bytes(b"".join(msgs))
+
+
+def note_current(current: int | None) -> None:
+    if current is not None:
+        print(f"Note: patch {current} is the current one; with unsaved edits "
+              "the pedal may have sent the edited version")
+
+
+def backup(pedal: Pedal, outdir: Path) -> int:
+    """Read all patches, the file list and the whole file system, then write
+    patches/, files/, fs.bin and list.txt. Returns the exit code."""
+    t0 = time.monotonic()
+    try:
+        current = pedal.current_patch()     # also turns editor mode (50) on
+        msgs = read_patches(pedal)
+        listed = dict(pedal.listing())
+        length = fs_length(pedal.flash_read(FS_BASE, 16))
+        image = bytearray()
+        while len(image) < length:
+            image += pedal.flash_read(FS_BASE + len(image), min(768, length - len(image)))
+            print(f"\r   {len(image)}/{length}", end="", flush=True)
+        print()
+        image = bytes(image)
+        table = fs_table(image)
+    except IOError as e:
+        print(f"\nFAIL {e}; nothing written")
+        return 1
+    write_patches(outdir / "patches", msgs)
+    (outdir / "fs.bin").write_bytes(image)
+    (outdir / "list.txt").write_text("".join(f"{size:8d}  {name}\n" for name, size in listed.items()), encoding="utf-8")
+    files = outdir / "files"
+    files.mkdir()
+    good, bad = set(), 0
+    for name, block, size in table:
+        try:
+            if re.search(r'[\\/:*?"<>|\x00-\x1f]', name) or name.strip(". ") != name:
+                raise IOError("not a name for a PC file")
+            if listed.get(name) != size:
+                raise IOError(f"{size} bytes in the flash, the list says {listed.get(name, 'no such file')}")
+            data = fs_file(image, block, size)
+        except IOError as e:
+            print(f"FAIL {name}: {e}")
+            bad += 1
+            continue
+        (files / name).write_bytes(data)
+        good.add(name)
+    for name in listed:
+        if name not in {t[0] for t in table}:
+            print(f"FAIL {name}: listed, but not in the flash file table")
+            bad += 1
+    print(f"{'FAIL' if bad else 'OK  '} {len(msgs)} patches, {len(good)} of {len(listed)} files, "
+          f"{len(image)} bytes of flash in {time.monotonic() - t0:.0f}s -> {outdir}")
+    note_current(current)
+    return 1 if bad else 0
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--port", default="ZOOM 1 Series")
@@ -480,6 +645,8 @@ def main() -> None:
     ap.add_argument("-v", "--verbose", action="store_true", help="echo SysEx traffic")
     ap.add_argument("--stay-pcmode", action="store_true",
                     help="do not send PC mode off (53) at the end")
+    ap.add_argument("--pcmode", action="store_true",
+                    help="PC mode also for list, usage, flashread and download (loads the patch again, twice)")
     sub = ap.add_subparsers(dest="action", required=True)
     sub.add_parser("list")
     sub.add_parser("usage")
@@ -489,6 +656,9 @@ def main() -> None:
     up = sub.add_parser("upload", help="write files to the pedal (normal mode)")
     up.add_argument("files", nargs="+", type=Path)
     up.add_argument("--yes", action="store_true", help="required: confirms the pedal content is backed up")
+    ud = sub.add_parser("update", help="as upload, but a file already on the pedal is deleted first")
+    ud.add_argument("files", nargs="+", type=Path)
+    ud.add_argument("--yes", action="store_true", help="required: confirms the pedal content is backed up")
     fr = sub.add_parser("flashread", help="read raw SPI flash (read-only, sub-command 0x30)")
     fr.add_argument("addr", type=lambda s: int(s, 0))
     fr.add_argument("length", type=lambda s: int(s, 0))
@@ -502,6 +672,12 @@ def main() -> None:
     st = sub.add_parser("getpatch", help="read saved patch N 0..99 without switching to it, read-only (request 09)")
     st.add_argument("number", type=int)
     st.add_argument("-o", "--out", type=Path, help="save the reply as raw SysEx (F0 .. F7)")
+    fb = sub.add_parser("backup", help="full backup into a new folder: all patches, all files, raw image, file list; read-only")
+    fb.add_argument("-o", "--outdir", type=Path,
+                    help="new or empty folder (default: pedal_backup/backup_DATE_TIME)")
+    bk = sub.add_parser("getpatches", help="read all 100 saved patches into a new folder, read-only (request 09)")
+    bk.add_argument("-o", "--outdir", type=Path,
+                    help="new or empty folder (default: pedal_backup/patches_DATE_TIME)")
     kb = sub.add_parser("knob", help="set one parameter of the current patch live, not saved (31)")
     kb.add_argument("slot", type=int, help="effect slot 0..4")
     kb.add_argument("param", type=int, help="0 = on/off, 2..10 = knobs 1..9 (1 = effect type: refused)")
@@ -531,6 +707,11 @@ def main() -> None:
     dl.add_argument("names", nargs="+")
     dl.add_argument("-o", "--outdir", type=Path, default=DEFAULT_OUT)
     args = ap.parse_args()
+    if args.action in ("backup", "getpatches"):
+        kind = "backup" if args.action == "backup" else "patches"
+        args.outdir = args.outdir or DEFAULT_OUT / f"{kind}_{datetime.now():%Y%m%d_%H%M%S}"
+        if args.outdir.exists() and (not args.outdir.is_dir() or any(args.outdir.iterdir())):
+            sys.exit(f"{args.action}: {args.outdir} is not an empty folder")
 
     LOG_DIR.mkdir(exist_ok=True)
     log_path = LOG_DIR / f"{args.action}_{datetime.now():%Y%m%d_%H%M%S}.log"
@@ -539,9 +720,11 @@ def main() -> None:
     rc = 0
     try:
         pedal.identify()
-        if args.action in ("patch", "getpatch", "knob", "program", "current", "settings", "patchinfo", "status",
+        if args.action in ("patch", "getpatch", "getpatches", "knob", "program", "current", "settings", "patchinfo", "status",
                            "tuner", "sendpatch", "name", "level"):
             args.stay_pcmode = True     # 53 would reload the patch (see `patch`)
+        elif args.action in ("backup", "list", "usage", "flashread", "download") and not args.pcmode and pedal.disk_usage():
+            args.stay_pcmode = True     # the 60 commands answer without PC mode: no patch reload
         else:
             pedal.pcmode(True)
         try:
@@ -550,24 +733,36 @@ def main() -> None:
                 for name, size in files:
                     print(f"{size:8d}  {name}")
                 print(f"{len(files)} files, {sum(s for _, s in files)} bytes")
-            elif args.action == "upload":
+            elif args.action in ("upload", "update"):
                 if not args.yes:
-                    sys.exit("upload writes flash: re-run with --yes once the pedal is backed up")
+                    sys.exit(f"{args.action} writes flash: re-run with --yes once the pedal is backed up")
                 for path in args.files:
                     data = path.read_bytes()
                     name = path.name.upper() if path.suffix.upper() == ".ZDL" else path.name
-                    if pedal.find(True, name):
-                        pedal.find_close()
-                        print(f"SKIP {name}: already on pedal (delete it first)")
+                    old = pedal.find(True, name)
+                    pedal.find_close()
+                    if old and args.action == "upload":
+                        print(f"SKIP {name}: already on pedal (use update, or delete it first)")
                         rc = 1
                         continue
-                    pedal.find_close()
                     du = pedal.disk_usage()
                     need = -(-len(data) // 4090) * 4090
-                    if du and du[1] < need:
-                        print(f"SKIP {name}: needs {need} bytes, {du[1]} available")
+                    room = du[1] + (-(-old[1] // 4090) * 4090 if old else 0) if du else None
+                    if room is not None and room < need:
+                        print(f"SKIP {name}: needs {need} bytes, {room} available"
+                              + (" with the old copy deleted; nothing changed" if old else ""))
                         rc = 1
                         continue
+                    if old:
+                        acked = pedal.delete(old[0])
+                        left = pedal.find(True, name)
+                        pedal.find_close()
+                        if left or not acked:
+                            print(f"FAIL {name}: old copy not deleted (ack={'good' if acked else 'unexpected'}, "
+                                  f"{'still there' if left else 'gone'}); not uploaded")
+                            rc = 1
+                            continue
+                        print(f"     {name}: old copy deleted ({old[1]} bytes)")
                     t0 = time.monotonic()
                     try:
                         pedal.upload(name, data, progress=lambda d, t: print(f"\r   {d}/{t}", end="", flush=True))
@@ -638,6 +833,22 @@ def main() -> None:
                     args.out.parent.mkdir(parents=True, exist_ok=True)
                     args.out.write_bytes(b"".join(b"\xF0" + bytes(r) + b"\xF7" for r in good))
                     print(f"OK   patch {args.number} -> {args.out}")
+            elif args.action == "getpatches":
+                # As `getpatch` for 0..99. Files are written only when all are read.
+                current = pedal.current_patch()     # also turns editor mode (50) on
+                t0 = time.monotonic()
+                try:
+                    msgs = read_patches(pedal)
+                except IOError as e:
+                    print(f"FAIL {e}; nothing written")
+                    rc = 1
+                else:
+                    took = time.monotonic() - t0
+                    write_patches(args.outdir, msgs)
+                    print(f"OK   {len(msgs)} patches in {took:.1f}s -> {args.outdir}")
+                    note_current(current)
+            elif args.action == "backup":
+                rc = backup(pedal, args.outdir)
             elif args.action == "knob":
                 # OS 1.21: 31 slot param lo hi (0xC00830F4 stores slot B14[164],
                 # param B14[165], value lo + hi << 7 B14[83]) raises event 18,
