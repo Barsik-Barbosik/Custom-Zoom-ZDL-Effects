@@ -99,6 +99,7 @@ Each effect has its own `build.py`; see its README for the commands.
 | `src/midigate/` | MidiGate: USB MIDI <-> midibus gateway (`midigate.c`), build script |
 | `src/zoomtris/` | ZoomTris: the falling-block game (`zoomtris.c`), build script |
 | `src/zoomcraft/` | ZoomCraft: the 3D block world (`zoomcraft.c`), its pictures (`textures.png`, `screen.png`) with their generators, build script |
+| `src/shooter/` | Shooter (in development): shooter and treasure hunt in ZoomCraft's block world (`shooter.c`), its pictures (`textures.png`, `sprites.png`, `screen.png`) with their generators, build script; described in its [README](src/shooter/README.md) |
 | `src/vampire/` | Vampire (in development): NAM captures and cabinet IRs from files on the pedal (`vampire.c`), sound file converter (`vampire_files.py`), build script; described in its [README](src/vampire/README.md) |
 | `src/common/gamepad/` | gamepad: the guitar as a game controller (pitch tracker, note-to-button map) and the live screen (`gamepad.h`), described in its [README](src/common/gamepad/README.md); tested on the B1Xon only |
 | `src/common/zmenu/` | zmenu: C library for knob menus and data saved through Floppy (`zmenu.h`), layout generator (`zmenu_gen.py`) |
