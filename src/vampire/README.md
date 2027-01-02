@@ -1,6 +1,6 @@
 # VAmpIRe — amp captures and cabinets from files
 
-**In development, version 0.02. No download yet.**
+**In development, version 0.03. No download yet.**
 
 ![Vampire's screen](../../docs/images/vampire.png)
 
@@ -13,22 +13,29 @@ The name holds both parts: V-**AMP**-**IR**-E.
 
 ## Signal
 
-(L + R) / 2 x In -> capture -> cabinet -> x Out -> both sides
+(L + R) / 2 x Gain -> capture -> cabinet -> Reso, Mid, Pres -> x Level -> both sides
 
 - The effect is mono: both outputs get the same sound.
 - A part that is off or has no file is skipped.
-- With both parts off the sound stays dry.
+- With both parts off the sound stays dry: the other knobs do nothing.
 
 ## Knobs
 
-| Knob | Values | What |
-|---|---|---|
-| Amp | Off, file names | The capture: every `.AMP` file on the pedal |
-| Cab | Off, file names | The cabinet: every `.WAV` file on the pedal |
-| Qual | 22k, 33k, 44k, 48k | Sound quality of the capture, see below |
-| In | 0..200 | Level into the capture, 100 = unchanged |
-| Out | 0..150 | Level after both parts, 100 = the files' level |
-| Mix | 0..100 | Dry .. effect |
+| Page | Knob | Values | What |
+|---|---|---|---|
+| 1 | Amp | Off, file names | The capture: every `.AMP` file on the pedal |
+| 1 | Cab | Off, file names | The cabinet: every `.WAV` file on the pedal |
+| 1 | Gain | 0..100 | Level into the capture, 50 = unchanged, 100 = +6 dB: higher drives it harder |
+| 2 | Reso | -12..+12 | Bass around 80 Hz, in dB |
+| 2 | Mid | -12..+12 | Middle around 400 Hz, in dB |
+| 2 | Pres | -12..+12 | Treble, a shelf around 3 kHz, in dB |
+| 3 | Qual | 22k, 33k, 44k, 48k | Sound quality of the capture, see below |
+| 3 | IRLen | 512, 1024, 1920, 3968 | How much of the cabinet file (IR) may play, in samples, see below |
+| 3 | Level | 0..150 | Level after everything, 100 = the files' level |
+
+Gain is not the gain knob of the real amp: a capture holds one setting of it. Reso, Mid
+and Pres change nothing at 0. They come after the capture, so they don't change its
+distortion.
 
 Amp and Cab go through the files in alphabetical order and show the first 6
 characters of the name (5 on MS pedals). The last file is at full turn, however
@@ -76,17 +83,36 @@ The values are sample rates. Captures are made for 48 kHz, the pedal runs at
   for four captures: a lower number is closer.
 - The network is the same at every rate, no layers are left out. Its delays are
   shortened to fit the rate, so the tone stays close.
-- Only the capture is resampled. The cabinet and the dry signal always run at
-  44.1 kHz.
+- Only the capture is resampled. Everything else always runs at 44.1 kHz.
 - 44k is the default.
-- The capture's sound comes 16 samples (0.4 ms) late, too little to notice. With
-  Mix between 1 and 99 the dry signal is not delayed, so some treble cancels: use
-  Mix 100 for an amp.
+- The capture's sound comes 16 samples (0.4 ms) late, too little to notice.
+
+### IRLen
+
+IRLen is the most the cabinet may play. Longer gives fuller bass, shorter leaves more of
+the processor for other effects in the patch.
+
+| IRLen | Time | For |
+|---|---|---|
+| 512 | 12 ms | Patches with more effects, such as a compressor or delay |
+| 1024 | 23 ms | Normal use, the default |
+| 1920 | 44 ms | Vampire alone in the patch |
+| 3968 | 90 ms | Long cabinet IRs; with a capture on the G1on family only at a low Qual |
+
+- A cabinet never plays longer than its own sound: with a 16 ms IR, 1024, 1920 and
+  3968 sound the same and need the same processor time.
+- Turning IRLen doesn't load the file again.
+- A lower IRLen lowers the real load (fewer crackles). The pedal's limit for the effects in a
+  patch counts a fixed DSP cost, whatever IRLen is.
 
 ## Processor load
 
 Average load. The G1on family column was measured on a B1Xon, the MS column is
 calculated in an emulator; a real MS pedal probably needs more.
+
+The rows with Cab are for IRLen 512. On the G1on family they were measured before Reso,
+Mid and Pres were added: these need about 2 % more (emulator). The MS rows with Cab are
+from an older, slower version.
 
 | Playing | G1on family | MS pedals |
 |---|---|---|
@@ -94,13 +120,21 @@ calculated in an emulator; a real MS pedal probably needs more.
 | Amp, 33k | 60 % | 29 % |
 | Amp, 44k | 71 % | 33 % |
 | Amp, 48k | 75 % | 36 % |
-| Amp + Cab, 22k | 58 % | 31 % |
-| Amp + Cab, 33k | 73 % | not calculated |
-| Amp + Cab, 44k | 86 % | 41 % |
-| Amp + Cab, 48k | 90 % | 43 % |
+| Amp + Cab, 22k | 50 % | 31 % |
+| Amp + Cab, 44k | 74 % | 41 % |
+| Amp + Cab, 48k | 79 % | 43 % |
+
+A longer IRLen needs more. Amp + Cab on the B1Xon:
+
+| IRLen | 33k | 44k |
+|---|---|---|
+| 512 | not measured | 74 % |
+| 1024 | 69 % | 80 % |
+| 1920 | not measured | 90 % |
+| 3968 | not measured | 108 %: too much |
 
 Single moments need more than the average: on the B1Xon Amp + Cab goes over 100 %
-at 44k and 48k and may crackle.
+at 44k and may crackle.
 
 Nothing switches the capture off when the pedal is overloaded: it crackles. Then
 choose a lower Qual or turn Cab off.
@@ -127,7 +161,7 @@ python -B vampire_files.py check TWIN.AMP MESA.WAV
 | File | Made from | Size | Flash blocks |
 |---|---|---|---|
 | `.AMP` | A `.nam` that contains the A2 Lite model | 7,532 B | 2 |
-| `.WAV`, converted | A cabinet IR `.wav` | 2,132 B | 1 |
+| `.WAV`, converted | A cabinet IR `.wav` | 340 to 8,020 B | 1 up to 44 ms, else 2 |
 | `.WAV`, original | - | As it is | Size / 4,090 B, rounded up |
 
 - **Captures:** only NAM's small A2 Lite model (3 channels, 1,871 weights) can
@@ -135,17 +169,19 @@ python -B vampire_files.py check TWIN.AMP MESA.WAV
   them; any other model is refused.
 - **Cabinets, formats:** 44.1 or 48 kHz; 16, 24 or 32 bit or 32-bit float; mono,
   or the first channel of more. Others show `Bad`.
-- **Cabinets, sound:** silence at the start is removed, the IR is cut to 1,024
-  samples (23 ms) and its level evened out. For an original `.wav` the effect does
-  this itself while loading; the result is within about 0.3 dB of the converted
-  file up to 8 kHz. The pedal reads only the first 16 KB of a longer file.
-- **Why 23 ms:** every sample of the cabinet costs processor time. Most of a
-  cabinet's sound is in this time; a longer IR loses mainly some low bass.
+- **Cabinets, sound:** silence at the start and the end is removed and the level
+  evened out; at most 3,968 samples (90 ms) are used. For an original `.wav` the
+  effect does this itself while loading. The pedal reads only the first 40 KB of a
+  longer file.
+- **Why not longer:** every sample of the cabinet costs processor time. Most of a
+  cabinet's sound is in the first 23 ms; a shorter IRLen loses mainly some low bass.
+- **Cabinets converted with an older version** still work, but end at 23 ms:
+  convert long ones again.
 - **Converted cabinets** are normal `.wav` files, other programs can open them.
   Beside the sound they hold a checksum and the exact level.
-- **Cabinet and capture together:** Vampire then plays only the first 12 ms, to
-  save processor time.
-- **Reverb IRs** are far too long: only their first 23 ms would play.
+- **Acoustic guitar IRs** (they make a pickup sound like an acoustic body) should work
+  too: Amp Off, IRLen 1920. Not tried on a pedal yet.
+- **Reverb IRs** are far too long: only their first 90 ms would play.
 - Captures and IRs belong to their authors: check their terms before sharing
   converted files.
 
@@ -155,7 +191,7 @@ python -B vampire_files.py check TWIN.AMP MESA.WAV
 |---|---|
 | `VAMPIRE.ZDL` | 7 |
 | Each capture | 2 |
-| Each cabinet | 1 (an original `.wav` more) |
+| Each cabinet | 1 or 2 (an original `.wav` can need more) |
 
 1. Switch the pedal to a patch with stock effects only (see below), then copy
    `VAMPIRE.ZDL` and the sound files to the pedal.
@@ -178,7 +214,7 @@ Vampire leaves room for light effects only.
 
 | Pedal | State |
 |---|---|
-| B1Xon 1.30 | Works: file names on the knobs, all four rates, saved patches find their files (also after adding or deleting files), files load at power-on. With a cabinet 33k is clean, 44k clicks sometimes. Original and converted cabinets sound the same. No gap heard when changing the cabinet |
+| B1Xon 1.30 | The newest version (new knob order, Reso / Mid / Pres) is not tested yet. The one before works: file names on the knobs, all four rates, saved patches find their files (also after adding or deleting files), files load at power-on. With a cabinet 33k is clean, 44k clicks sometimes. Original and converted cabinets sound the same. No gap heard when changing the cabinet |
 | G1on, G1Xon 1.21, B1on 1.30 | Untested; should behave like the B1Xon |
 | MS-70CDR 2.10, MS-50G 3.10, MS-60B 2.10 | Emulator only: file names, captures and cabinets work |
 
@@ -200,5 +236,4 @@ which showed that A2 Lite can run on these pedals.
 
 ```
 python -B build.py --out DIR/VAMPIRE.ZDL
-python -B build.py --short 256 --out DIR/VAMPIRE.ZDL    # shorter cabinet beside a capture (default 512 samples)
 ```

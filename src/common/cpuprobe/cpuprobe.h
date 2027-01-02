@@ -82,8 +82,8 @@ static void cp_write(volatile CpMeter *m, uint32_t f)
     r[f] = pk > 255u ? 255u : pk;
 #else
     r[f] = pk << 6 | mn;
+    if (f < 9u) r[9] = m->period >> 8;  /* f = 9: the peak is there */
 #endif
-    r[9] = m->period >> 8;
 }
 
 /* At the end of the timed call (or part): c = its cycles, f = the

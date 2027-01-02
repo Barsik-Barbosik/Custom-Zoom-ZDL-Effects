@@ -387,6 +387,42 @@ Same bench, a bass and a three-note chord struck again and again (5 strums, a ga
   buffer, so no `DINT` / `RINT`. All six taps in one loop found no schedule.
 - A layer writes straight into the next one's ring, and the slots behind a ring's end repeat its start: no copy,
   no wrap test.
-- **The place in memory counts, and the bench doesn't show it.** With the weights in another place the same code
-  took 85 % instead of 70 % on the B1Xon, probably the cache. Vampire now copies the active capture to one fixed place.
+- **The place in memory counts.** With the weights in another place the same code took 85 % instead of 70 % on
+  the B1Xon, probably the cache. Vampire now copies the active capture to one fixed place. Cycle counts alone
+  don't tell why: look at the cache misses too (section 14).
 - The gain in a full run (emulated MS-70CDR) was 14 %, not the bench's 21 %. Measure on the pedal.
+
+## 14. A cabinet FIR in 16 bit, and the L2 cache (Vampire)
+
+The cycles are from the emulator bench (`c6xzdl`, whole effect, per 8-sample call); pedal numbers are marked.
+
+| FIR length | Float | 16 bit |
+|---|---|---|
+| 512 | 5,027 | 2,919 |
+| 1,024 | 8,412 | 4,061 |
+| 2,048 | 15,090 | 6,312 |
+| 4,096 | 28,372 | 10,848 |
+
+- **16-bit dot products for long FIRs.** `_ddotpl2` does four 16-bit multiplications, two of them fit in a cycle: 8
+  instead of 2 with floats. The loop takes 5 cycles for 4 taps x 8 samples. No `DINT` / `RINT`.
+- **Sections of 128 taps, each with its own scale.** The quiet end keeps its precision, and with the sum of a
+  section's values limited, its 32-bit sums can't overflow. Error 77-80 dB below a loud signal.
+- **Double-word alignment is your job.** `_amem8` on a table at a wrong address gives no error, it reads
+  shifted samples: two of each 128 were wrong. Check the places at compile time (`offsetof(...) & 7`).
+- **Large tables can push each other out of the L2 cache.** An address fits only in a few places of it. Beside the
+  capture (about 96 KB in use) the cabinet was slower than alone; only the distance between their tables mattered:
+
+| Layout, capture + 1,024 taps | Cycles | L2 misses per call |
+|---|---|---|
+| Tables one after the other | 21,859 | 8.1 |
+| Same, 8 KB unused in between | 20,896 | 3.1 |
+| Same, 16 KB unused | 21,079 | 4.1 |
+| Input buffer 4 KB instead of 16 KB, no gap | 21,050 | 5.7 |
+
+- A miss costs about 164 cycles there. The output is bit-identical in both layouts, and the gap costs RAM only.
+- **On a B1Xon the 8 KB gap saves more than the bench says**: capture at 44.1 kHz + 1,024 taps, mean load 94 % ->
+  86 % (bench: 3 points). At 33 / 44 kHz it was 6-9 points, at 22 kHz 1-2.
+- **The best distance there was 16 KB (80 %), not the bench's 8 KB.** The load repeats every 32 KB in both, so
+  0-32 KB is all there is to try. Quick way: a test build that reads the distance from a knob.
+- **So: a build got slower without a reason? Compare the L2 misses** the bench prints, then try a few distances.
+  Other effects in the patch use the same cache: confirm a layout on the pedal.

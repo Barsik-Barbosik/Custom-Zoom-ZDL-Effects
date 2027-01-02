@@ -10,9 +10,10 @@ knob shows its first 6 characters (5 on MS pedals).
 
 amp: the A2 Lite model of the capture (WaveNet, 3 channels, 1,871 weights),
      also from a file that holds several models. Anything else is refused.
-cab: first channel, 44.1 kHz (48 kHz is resampled), leading silence removed,
-     the first 1,024 samples with a fade-out over the last 10 %, average gain
-     200 Hz .. 3 kHz = 0 dB, 16 bit. Cabinets only: a reverb is cut to 23 ms.
+cab: first channel, 44.1 kHz (48 kHz is resampled), silence at both ends removed,
+     average gain 200 Hz .. 3 kHz = 0 dB, 16 bit. As long as the sound in the
+     file, at most 3,968 samples (90 ms; then with a fade-out): longer is a
+     reverb. Up to 1,920 samples (44 ms) need 1 flash block, more need 2.
      The result is a normal .wav. The effect also plays an original .wav (same
      work on the pedal), this one only takes less flash.
 
@@ -23,11 +24,11 @@ NAME.AMP (little endian, 32-bit words):
   28  sample rate of the capture                32  name, 16 bytes, zero filled
   48  weights, float32, in the network code's order (per layer: tap, out, in)
 
-NAME.WAV: mono, 16 bit, 44.1 kHz, 1,024 samples, with the chunk "zcab" before
-the samples; other programs skip it:
+NAME.WAV: mono, 16 bit, 44.1 kHz, 128 x 1 .. 31 samples, with the chunk "zcab"
+before the samples; other programs skip it:
   36  "zcab"   40  32   44  sum A   48  sum B (of the words from 52 on)
   52  scale (float): sample = value * scale     56  sample rate of the IR
-  60  name, 16 bytes                            76  "data"  80  2048  84  samples
+  60  name, 16 bytes                            76  "data"  80  bytes  84  samples
 """
 
 from __future__ import annotations
@@ -42,8 +43,9 @@ from pathlib import Path
 
 MAGIC, HEAD = b"ACF1", 48
 AMP = 1
-CAB_HEAD, CAB_SIZE = 84, 84 + 2048
-WEIGHTS, TAPS, FS = 1871, 1024, 44100
+CAB_HEAD = 84
+SEC, MAX = 128, 31 * 128                # cabinet samples: whole sections, at most
+WEIGHTS, FS = 1871, 44100
 KERNELS = [6] * 14 + [15, 15] + [6] * 7
 DILATIONS = [1, 3, 7, 17, 41, 101, 239] * 2 + [1, 13] + [1, 3, 7, 17, 41, 101, 239]
 
@@ -82,7 +84,7 @@ def pack_amp(name: str, rate: int, data: bytes) -> bytes:
 
 def pack_cab(name: str, scale: float, rate: int, data: bytes) -> bytes:
     body = struct.pack("<fI16s4sI", scale, rate, title(name), b"data", len(data)) + data
-    out = (struct.pack("<4sI4s4sIHHIIHH", b"RIFF", CAB_SIZE - 8, b"WAVE", b"fmt ", 16, 1, 1, FS, 2 * FS, 2, 16)
+    out = (struct.pack("<4sI4s4sIHHIIHH", b"RIFF", CAB_HEAD + len(data) - 8, b"WAVE", b"fmt ", 16, 1, 1, FS, 2 * FS, 2, 16)
            + struct.pack("<4s3I", b"zcab", 32, *sums(body)) + body)
     unpack(out)
     return out
@@ -94,12 +96,14 @@ def is_converted(raw: bytes) -> bool:
 
 def unpack(raw: bytes) -> dict:
     if is_converted(raw):
-        need(len(raw) == CAB_SIZE, "wrong size: the file is cut or longer")
+        size = struct.unpack_from("<I", raw, 80)[0] if len(raw) >= CAB_HEAD else 0
+        need(len(raw) == CAB_HEAD + size and 0 < size <= 2 * MAX and size % (2 * SEC) == 0,
+             "wrong size: the file is cut or longer")
         a, b, scale, rate, name = struct.unpack_from("<IIfI16s", raw, 44)
         need((a, b) == sums(raw[52:]), "wrong checksum: the file is damaged")
         need(math.isfinite(scale), "numbers out of range")
         return dict(kind="cab", name=name.split(b"\0")[0].decode("ascii"), scale=scale, rate=rate,
-                    data=struct.unpack(f"<{TAPS}h", raw[CAB_HEAD:]))
+                    data=struct.unpack(f"<{size // 2}h", raw[CAB_HEAD:]))
     need(len(raw) >= HEAD and len(raw) % 4 == 0 and raw[:4] == MAGIC, "not a Vampire file")
     kind, size, a, b, count, scale, rate, name = struct.unpack_from("<5IfI16s", raw, 4)
     need(size == len(raw), "wrong size: the file is cut or longer")
@@ -230,18 +234,24 @@ def make_cab(path: Path, name: str | None) -> bytes:
     top = max(map(abs, x), default=0.0)
     need(math.isfinite(sum(x)) and top > 1e-6, "the IR is silent or damaged")
     first = next(i for i, v in enumerate(x) if abs(v) > top * 1e-3)
-    x = x[first:]
-    if len(x) > rate:
-        print(f"warning: {len(x) / rate:.1f} s long, looks like a reverb: only the first 23 ms are used")
-    h = resample(x[:2 * TAPS], rate, TAPS) if rate != FS else (x + [0.0] * TAPS)[:TAPS]
-    fade = TAPS // 10
-    for i in range(fade):
-        h[TAPS - fade + i] *= 0.5 + 0.5 * math.cos(math.pi * (i + 1) / fade)
+    last = next(i for i in range(len(x) - 1, -1, -1) if abs(x[i]) > top * 3e-4)        # -70 dB
+    x = x[first:last + 1]
+    n = len(x) if rate == FS else int(len(x) * FS / rate) + 1
+    more = n > MAX
+    if more:
+        print(f"{1000 * n / FS:.0f} ms long: only the first {1000 * MAX / FS:.0f} ms are used"
+              + (", looks like a reverb" if n > FS else ""))
+    n = MAX if more else -(-n // SEC) * SEC
+    h = resample(x[:2 * MAX], rate, n) if rate != FS else (x + [0.0] * n)[:n]
+    if more:
+        for i in range(SEC):
+            q = (SEC - 1 - i) / SEC
+            h[n - SEC + i] *= q * q * (3 - 2 * q)
     power = [10 ** (g / 10) for g in gain_db(h, range(200, 3001, 20))]
     level = math.sqrt(sum(power) / len(power))
     h = [v / level for v in h]
     scale = max(map(abs, h)) / 32767
-    data = struct.pack(f"<{TAPS}h", *(round(v / scale) for v in h))
+    data = struct.pack(f"<{n}h", *(round(v / scale) for v in h))
     return pack_cab(name or path.stem, scale, rate, data)
 
 
@@ -268,7 +278,8 @@ def main() -> None:
                     print(f"{f.name}: original .wav, {rate} Hz, {1000 * len(x) / rate:.0f} ms, ok")
                     continue
                 d = unpack(raw)
-                print(f"{f.name}: {d['kind']} '{d['name']}', {d['rate']} Hz, ok")
+                size = f", {1000 * len(d['data']) / FS:.0f} ms" if d["kind"] == "cab" else ""
+                print(f"{f.name}: {d['kind']} '{d['name']}', {d['rate']} Hz{size}, ok")
             return
         need(re.fullmatch(r"[A-Za-z0-9_-]{1,8}", a.file), "NAME: 1 to 8 letters, digits, - or _")
         raw = (make_amp if a.cmd == "amp" else make_cab)(a.input, a.name)

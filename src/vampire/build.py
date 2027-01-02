@@ -4,7 +4,7 @@
 Usage:
   python -B build.py --out P                    # P = .../VAMPIRE.ZDL
   python -B build.py --bench AMP CAB [CAB ...] --out P  # emulator build, the files as tables (Amp 1, Cab 1, 2 ..)
-  options: --nop, --pass (first test builds), --short N (cabinet samples beside a capture, default 512), --probe (load meter), --noguard (loads at power-on: emulator only)
+  options: --nop, --pass (first test builds), --probe (load meter, knobs Mean and Worst), --noguard (loads at power-on: emulator only)
 """
 
 from __future__ import annotations
@@ -26,9 +26,10 @@ FXID = 517
 FLAGS = ["--fp_mode=strict", "--fp_reassoc=off"]
 KNOB_SLOTS = [(1, 0), (126, 0), (127, 0)]                # blank 1x1 knobs, outside the picture
 SCREEN = HERE / "screen.png"                            # 128x64, pixels darker than mid-grey = dark
-KNOBS = [("Amp", 8191, 0, "GetString_AcAmp"), ("Cab", 8191, 0, "GetString_AcCab"), ("Qual", 3, 2, "GetString_AcQual"),
-         ("In", 200, 100, None),
-         ("Out", 150, 100, None), ("Mix", 100, 100, None)]
+KNOBS = [("Amp", 8191, 0, "GetString_AcAmp"), ("Cab", 8191, 0, "GetString_AcCab"), ("Gain", 100, 50, None),
+         ("Reso", 24, 12, "GetString_AcDb"), ("Mid", 24, 12, "GetString_AcDb"), ("Pres", 24, 12, "GetString_AcDb"),
+         ("Qual", 3, 2, "GetString_AcQual"), ("IRLen", 3, 1, "GetString_AcLen"), ("Level", 150, 100, None)]
+METER = [("Mean", 100, 0, "GetString_AcMean"), ("Worst", 100, 0, "GetString_AcWorst")]     # --probe: for Reso and Mid
 
 
 def make_screen() -> bytes:
@@ -57,23 +58,21 @@ def main() -> None:
     ap.add_argument("--pass", dest="passthru", action="store_true")
     ap.add_argument("--noguard", action="store_true")
     ap.add_argument("--space", type=int, default=0)
-    ap.add_argument("--short", type=int, default=512)
     a = ap.parse_args()
     out = a.out.resolve()
     out.parent.mkdir(parents=True, exist_ok=True)
-    defines = [f"AC_SHORT={a.short}u"]
     include = [HERE, PROJECT / "src/common/zfile", PROJECT / "src/common/cpuprobe"]
-    defines += [d for d, on in (("AC_NOP", a.nop), ("AC_PASS", a.passthru), ("AC_NOGUARD", a.noguard),
+    defines = [d for d, on in (("AC_NOP", a.nop), ("AC_PASS", a.passthru), ("AC_NOGUARD", a.noguard),
                                 ("AC_PROBE", a.probe), (f"AC_BENCH={len(a.bench or []) - 1}u", a.bench)) if on]
     if a.bench:
         gen = out.parent / "gen"
         gen.mkdir(exist_ok=True)
         text, cabs, at, size = "", b"", [], []
-        for path in a.bench[1:]:                        # the effect reads at most 16 KB
+        for path in a.bench[1:]:                        # the effect reads at most 40 KB
             raw = path.read_bytes()
             at.append(len(cabs) // 4)
             size.append(len(raw))
-            cabs += raw[:16384] + bytes(-len(raw[:16384]) % 4)
+            cabs += raw[:40960] + bytes(-len(raw[:40960]) % 4)
         text += f"static const uint32_t ac_bench_at[] = {{ {', '.join(map(str, at))} }};\n"
         text += f"static const uint32_t ac_bench_size[] = {{ {', '.join(map(str, size))} }};\n"
         for name, raw in (("amp", a.bench[0].read_bytes()), ("cab", cabs)):
@@ -86,15 +85,15 @@ def main() -> None:
     from linker import LinkerConfig, link, params_from_manifest  # noqa: E402
 
     params = []
-    for name, top, default, text in KNOBS:
+    for name, top, default, text in KNOBS[:3] + METER + KNOBS[5:] if a.probe else KNOBS:
         p = {"name": name, "type": "knob", "max": top, "default": default, "scale": "enum",
              "audio_min": 0.0, "audio_max": float(top), "audio_default": default / 100.0}
         if text:
             p["getstr"] = text
+        if name in ("Amp", "Cab", "Qual"):
+            p["edit"] = "ac_edit"
         params.append(p)
     params[0]["store"] = params[1]["store"] = True      # place in the file list << 8 | code of the name
-    for p in params[:3]:
-        p["edit"] = "ac_edit"
     obj = out.with_suffix(".obj")
     compile_c(HERE / "vampire.c", obj, defines=defines, include=include, space=a.space,
               flags=FLAGS)
@@ -106,7 +105,7 @@ def main() -> None:
         params=params_from_manifest(params),
         obj_path=obj,
         output_path=out,
-        fxid_version=b"0.02",
+        fxid_version=b"0.03",
         flags_byte=1,
         screen_image=make_screen(),
         knob_positions=[(i + 2, x, y) for i, (x, y) in enumerate(KNOB_SLOTS)],

@@ -1,8 +1,10 @@
 /*
  * Vampire -- plays a NAM capture and a cabinet IR from files on the pedal
  * (.AMP, made by vampire_files.py; .WAV, made by it or any cabinet .wav).
- * Knobs: Amp and Cab (off or a file, by name), Qual (22k .. 48k: the network's
- * sample rate), In, Out, Mix.
+ * Knobs: Amp and Cab (off or a file, by name), Gain (level into the network);
+ * Reso, Mid, Pres (-12 .. +12 dB); Qual (22k .. 48k: the network's sample rate),
+ * IRLen (the longest the cabinet may play), Level. Amp and Cab need the patch's
+ * 13-bit fields: only knobs 1 to 3 have them (8 is wider still).
  *
  * Amp and Cab step through the files in alphabetical order. A knob's value =
  * place << 8 | a code made from the file's name (0 = off), so a saved patch finds
@@ -12,8 +14,8 @@
  * the value by small steps; the handler takes that as one file up or down and
  * writes the new file's value into the knob (ac_pick).
  *
- * Mono (L + R) / 2 * In -> network -> cabinet -> * Out -> both sides. A part
- * that is off or has no file is skipped; without both the sound is dry.
+ * Mono (L + R) / 2 * Gain -> network -> cabinet -> EQ -> * Level -> both sides. A
+ * part that is off or has no file is skipped; without both the sound is dry.
  *
  * A knob's edit handler (a task) reads the file into the bank the audio call
  * doesn't play and sets `want`; the audio call fades that part out, changes
@@ -35,21 +37,30 @@
  * The network works on blocks of two calls, half of its layers per call (a2net.h):
  * its sound comes 16 samples late.
  *
- * While a network runs the cabinet plays AC_SHORT samples of its file instead of
- * AC_TAPS: both at full length take more time than the G1on has.
+ * The cabinet is a 16-bit FIR: 8 multiplications per cycle instead of 2 with
+ * floats. It is kept in sections of AC_SEC samples, each with its own scale: the
+ * quiet end stays exact and the 32-bit sums of a section can't overflow. Its length
+ * is that of the sound in the file, IRLen only limits it. Where IRLen ends a longer
+ * cabinet, a faded copy of the last section plays (`cut`): IRLen needs no loading.
+ *
+ * Each EQ filter adds its change to the sound (out = in + w): at 0 dB w is exactly 0.
+ * They always run, so their load doesn't depend on the knobs.
  *
  * AC_NOP: does nothing. AC_PASS: loads, but plays the first sample of the IR
  * only. AC_BENCH: emulator, the files are tables and the audio call loads
- * them. AC_PROBE: load meter in the own slot's knob fields 7 (mean %) and 8
- * (worst call %) (cpuprobe.h).
+ * them. AC_PROBE (G1on family): load meter, 1.5 s per report: the knobs Mean and
+ * Worst call, in place of Reso and Mid (0 dB then), show the last one in % when
+ * turned; also in the own slot's knob fields 4 and 5 (cpuprobe.h). Don't save the
+ * patch with it.
  */
+#include <stddef.h>
 #include <stdint.h>
 #include <c6x.h>
 #include "zfile.h"
 #include "a2net.h"
 #ifdef AC_PROBE
-#define CP_WIN        1024u             /* 0.19 s per report */
-#define CP_WIN_SH     10u
+#define CP_WIN        8192u             /* 1.5 s per report */
+#define CP_WIN_SH     13u
 #define CP_SPLIT
 #include "cpuprobe.h"
 #endif
@@ -57,20 +68,21 @@
 #pragma CODE_SECTION(Fx_SFX_Vampire, ".audio")
 
 #define AC_PTR(t, w)  ((t)(uintptr_t)(w))
-#define AC_MAGIC      0x4143423Eu       /* change with the layout */
+#define AC_MAGIC      0x41434240u       /* change with the layout */
 #define AC_LEAD       16384u            /* stock delays read the arena's start first: leave it */
 #define AC_TAIL       384u
-#define AC_ROOM       16384u            /* file buffer; of a longer .wav only the start is read */
+#define AC_ROOM       40960u            /* file buffer; of a longer .wav only the start is read */
 #define AC_NRS        31                /* files per knob */
 #define AC_WEIGHTS    1871u
 #define AC_WARM       8192u             /* unheard samples after a change */
 #define AC_CLEAR      512u              /* history floats cleared per call */
-#define AC_FILE       1024u             /* samples in a file */
-#define AC_TAPS       1024u             /* samples played */
-#ifndef AC_SHORT
-#define AC_SHORT      512u              /* the same beside a network; multiple of 8 */
-#endif
-#define AC_RING       1024u             /* >= AC_TAPS */
+#define AC_SEC        128u              /* samples per section */
+#define AC_SECSH      7u
+#define AC_SECS       31u               /* sections of the longest cabinet: 90 ms, a converted file has 2 flash blocks */
+#define AC_MAX        (AC_SECS * AC_SEC)
+#define AC_LEAST      1152u             /* samples of a longer file that must be in the buffer */
+#define AC_RING       4096u             /* power of 2, >= AC_MAX + 8 */
+#define AC_HEADROOM   4.0f              /* the cabinet's input clips above */
 #define AC_FADE       (1.0f / 128.0f)   /* bank change */
 #define AC_SMOOTH     0.004f
 #define AC_ID1        0x31464341u       /* "ACF1" */
@@ -89,7 +101,28 @@ static volatile uint32_t ac_ui = 0u;
 
 enum { AC_IDLE, AC_LOADED, AC_WAIT, AC_NOFILE, AC_BAD, AC_FW };
 enum { AC_AMP, AC_CAB, AC_QUAL };       /* the parts, then Qual */
-#define AC_COL_QUAL   4u                /* Qual's knob column: 2 = the first knob */
+#define AC_COL_QUAL   8u                /* Qual's knob column: 2 = the first knob */
+/* The other knobs' params[] */
+enum { AC_P_GAIN = 7, AC_P_EQ = 8, AC_P_LEN = 12, AC_P_LEVEL = 13 };
+
+/* EQ: Reso = peak at 80 Hz, Mid = peak at 400 Hz (both Q 0.7), Pres = high shelf
+ * around 3 kHz (Q 0.63). w = 2 pi f / 44100: cos w, sin w / (2 Q). */
+#define AC_EQS        3u
+#define AC_EQ_FLAT    12                /* the knob's 0 dB */
+#define AC_EQ_DB      0.0287823137f     /* ln 10 / 80 */
+static const float ac_eqs[AC_EQS][2] = {
+    { 0.999935043f, 0.00814130128f }, { 0.99837649f, 0.0406853558f }, { 0.910035111f, 0.327715427f }
+};
+typedef struct {
+    float    at;                        /* dB * AC_EQ_DB, smoothed */
+    float    n0, n1, n2, a1, a2;        /* all 0 = flat */
+    float    s1, s2;
+} AcEq;
+
+/* IRLen: sections played at most. The last one fits every cabinet. */
+#define AC_LENS       4u
+#define AC_CUTS       (AC_LENS - 1u)
+static const uint8_t ac_lens[AC_LENS] = { 4, 8, 15, AC_SECS };
 
 /* Qual: a sample at 44.1 kHz = `in` units, a sample of the network = `net` units. */
 typedef struct {
@@ -122,15 +155,22 @@ typedef struct {                        /* a capture, double-word aligned */
 #define AC_AMPWORDS   (sizeof(AcAmp) / 4u)
 
 typedef struct {                        /* double-word aligned */
-    float fir[2][AC_TAPS];
-    float brief[2][AC_SHORT];           /* the same, faded out by AC_SHORT */
-    float x[2u * AC_RING + 8u];         /* the cabinet's input, newest first, written twice */
+    int16_t ir[2][AC_MAX];              /* the banks' cabinets */
+    int16_t cut[2][AC_CUTS][AC_SEC];    /* the last section for each IRLen that ends them, faded out */
+    int16_t x[2u * AC_RING];            /* the cabinet's input, newest first, written twice */
+    float gain[2][AC_SECS];             /* the sections' scales */
+    float cutGain[2][AC_CUTS];
+    float h[AC_MAX];                    /* the cabinet while it loads */
+    double gap[2048];                   /* unused: 16 KB further on the capture shares fewer places of the L2 cache
+                                         * with the cabinet (B1Xon, 44k: mean load 80 % instead of 94 %) */
     AcAmp live;                         /* the capture that plays, a copy of its bank */
     AcAmp amp0;                         /* bank 0 */
     A2Net net;
     AcResample rs;
     AcAmp amp1;                         /* bank 1 */
 } AcSound;
+/* ac_fir loads double words: a wrong place would shift samples without a warning. */
+typedef char AcAligned[((offsetof(AcSound, ir) | offsetof(AcSound, cut) | offsetof(AcSound, x) | offsetof(AcSound, live)) & 7u) ? -1 : 1];
 #define AC_BANK(snd, bank) ((bank) ? &(snd)->amp1 : &(snd)->amp0)
 
 typedef struct {
@@ -151,9 +191,12 @@ typedef struct {
     uint32_t clear, warm;               /* network: floats cleared, samples run */
     uint32_t rate;                      /* the network's, AC_22K .. */
     uint32_t hz[2];                     /* the banks' rates */
-    float    in, out, mix;              /* smoothed */
+    uint32_t secs[2];                   /* the banks' cabinets: sections */
+    float    gain, level, wet;          /* smoothed */
+    AcEq     eq[AC_EQS];
 #ifdef AC_PROBE
     CpMeter  cp;
+    uint32_t load[2];                   /* the last report: mean, worst call, % */
 #endif
     uint32_t fw;                        /* zf_firmware() */
     uint32_t job, bank;                 /* the part and the bank the file is for */
@@ -191,19 +234,19 @@ static inline uint32_t ac_base(const unsigned int *ctx)
 #pragma CODE_SECTION(ac_setup, ".text")
 static void ac_setup(const unsigned int *ctx, volatile AcState *st)
 {
-    volatile float *x = AC_SOUND(ctx)->x;
+    volatile uint32_t *x = (volatile uint32_t *)AC_SOUND(ctx)->x;      /* two samples per word */
     uint32_t i;
 
     st->magic = 0u;
 #pragma UNROLL(1)
-    for (i = 0u; i < 2u * AC_RING + 8u; i++) x[i] = 0.0f;
+    for (i = 0u; i < AC_RING; i++) x[i] = 0u;
 #pragma UNROLL(1)
     for (i = 0u; i < sizeof(AcState) / 4u; i++) AC_PTR(volatile uint32_t *, st)[i] = 0u;
     st->part[AC_AMP].cur = st->part[AC_AMP].want = AC_OFF;
     st->part[AC_CAB].cur = st->part[AC_CAB].want = AC_OFF;
     st->part[AC_AMP].knob = st->part[AC_CAB].knob = AC_NOKNOB;
     st->fw = zf_firmware();
-    st->in = st->out = 1.0f;
+    st->gain = st->level = 1.0f;
     st->magic2 = AC_MAGIC;
     st->magic = AC_MAGIC;
 }
@@ -349,39 +392,42 @@ static float ac_between(const AcWav *w, int32_t i, float f)
     return sum * sn * 0.318309886f;
 }
 
-/* Any cabinet .wav -> h[AC_FILE], as vampire_files.py does it: leading silence
- * off, 44.1 kHz, the end faded out, average gain 200 Hz .. 3 kHz = 0 dB. */
+/* Any cabinet .wav -> h, as vampire_files.py does it: silence at both ends off,
+ * 44.1 kHz, average gain 200 Hz .. 3 kHz = 0 dB. Returns the samples, whole
+ * sections; + 1 = the sound goes on, the end must be faded out; 0 = can't be used. */
 #pragma FUNC_CANNOT_INLINE(ac_original)
 #pragma CODE_SECTION(ac_original, ".text")
 static uint32_t ac_original(volatile const uint8_t *b, uint32_t got, uint32_t size, volatile float *h)
 {
     AcWav w;
-    uint32_t i, k, rate = ac_parse(&w, b, got);
+    uint32_t i, k, n, more, rate = ac_parse(&w, b, got);
     int32_t at, part;
     float top = 0.0f, v, power, fc, fs, g;
 
-    if (!rate) return AC_BAD;
+    if (!rate) return 0u;
 #pragma UNROLL(1)
     for (i = 0u; i < w.n; i++) {
         v = _fabsf(ac_sample(&w, (int32_t)i));
-        if (!(v < 1.0e6f)) return AC_BAD;
+        if (!(v < 1.0e6f)) return 0u;
         if (v > top) top = v;
     }
-    if (top < 1.0e-6f) return AC_BAD;
+    if (top < 1.0e-6f) return 0u;
 #pragma UNROLL(1)
     for (i = 0u; !(_fabsf(ac_sample(&w, (int32_t)i)) > top * 1.0e-3f); i++) ;
-    if (got < size && i + AC_FILE + AC_FILE / 8u > w.n) return AC_BAD;  /* starts too late for the buffer */
+    if (got < size && i + AC_LEAST > w.n) return 0u;  /* starts too late for the buffer */
     w.data += i * w.frame;
     w.n -= i;
+#pragma UNROLL(1)
+    for (n = w.n; !(_fabsf(ac_sample(&w, (int32_t)n - 1)) > top * 3.0e-4f); n--) ;       /* -70 dB; ends at sample 0 */
+    more = got < size && n == w.n;      /* the buffer ends before the sound */
+    if (rate == 48000u) n = (uint32_t)(int32_t)((float)(int32_t)n * (147.0f / 160.0f)) + 1u;
+    if (n > AC_MAX) { n = AC_MAX; more = 1u; }
+    n = (more ? n : n + AC_SEC - 1u) & ~(AC_SEC - 1u);
 
     at = part = 0;                      /* 48 / 44.1 = 160 / 147 */
 #pragma UNROLL(1)
-    for (i = 0u; i < AC_FILE; i++) {
+    for (i = 0u; i < n; i++) {
         v = part ? ac_between(&w, at, (float)part * (1.0f / 147.0f)) : ac_sample(&w, at);
-        if (i >= AC_FILE - AC_FILE / 10u) {
-            g = (float)(int32_t)(AC_FILE - 1u - i) * (1.0f / (float)(AC_FILE / 10u));
-            v *= g * g * (3.0f - 2.0f * g);
-        }
         h[i] = v;
         at++;
         if (rate == 48000u) {
@@ -397,7 +443,7 @@ static uint32_t ac_original(volatile const uint8_t *b, uint32_t got, uint32_t si
     for (k = 0u; k < 29u; k++) {
         float c = 1.0f, s = 0.0f, re = 0.0f, im = 0.0f;
 #pragma UNROLL(1)
-        for (i = 0u; i < AC_FILE; i++) {
+        for (i = 0u; i < n; i++) {
             v = h[i];
             re += v * c;
             im += v * s;
@@ -411,13 +457,61 @@ static uint32_t ac_original(volatile const uint8_t *b, uint32_t got, uint32_t si
         fc = v;
     }
     power *= 1.0f / 29.0f;
-    if (!(power > 1.0e-12f)) return AC_BAD;
+    if (!(power > 1.0e-12f)) return 0u;
     g = _rsqrsp(power);
     g = g * (1.5f - 0.5f * power * g * g);
     g = g * (1.5f - 0.5f * power * g * g);
 #pragma UNROLL(1)
-    for (i = 0u; i < AC_FILE; i++) h[i] = h[i] * g;
-    return AC_LOADED;
+    for (i = 0u; i < n; i++) h[i] = h[i] * g;
+    return n + more;
+}
+
+/* A section h -> d, 16 bit; fade = it goes down to 0. Scale: its largest sum with a
+ * full-scale input stays below 2^31. */
+#pragma FUNC_CANNOT_INLINE(ac_section)
+#pragma CODE_SECTION(ac_section, ".text")
+static void ac_section(volatile const float *h, volatile int16_t *d, volatile float *gain, uint32_t fade)
+{
+    float top = 1.0e-20f, sum = 0.0f, g, inv, v, q;
+    uint32_t i;
+#pragma UNROLL(1)
+    for (i = 0u; i < AC_SEC; i++) {
+        v = _fabsf(h[i]);
+        sum += v;
+        if (v > top) top = v;
+    }
+    g = top * (1.0f / 32766.0f);
+    v = sum * (1.0f / 65000.0f);
+    if (v > g) g = v;
+    inv = _rcpsp(g);
+    inv = inv * (2.0f - g * inv);
+    inv = inv * (2.0f - g * inv);
+#pragma UNROLL(1)
+    for (i = 0u; i < AC_SEC; i++) {
+        v = h[i] * inv;
+        if (fade) {
+            q = (float)(int32_t)(AC_SEC - 1u - i) * (1.0f / (float)AC_SEC);
+            v *= q * q * (3.0f - 2.0f * q);
+        }
+        d[i] = (int16_t)_spint(v);
+    }
+    *gain = g * (AC_HEADROOM / 32768.0f);
+}
+
+/* snd->h -> the bank's cabinet; n = ac_original's. */
+#pragma FUNC_CANNOT_INLINE(ac_cabinet)
+#pragma CODE_SECTION(ac_cabinet, ".text")
+static void ac_cabinet(AcSound *snd, volatile AcState *st, uint32_t bank, uint32_t n)
+{
+    uint32_t k, secs = n >> AC_SECSH;
+#pragma UNROLL(1)
+    for (k = 0u; k < secs; k++)
+        ac_section(snd->h + k * AC_SEC, snd->ir[bank] + k * AC_SEC, &snd->gain[bank][k], (n & 1u) && k + 1u == secs);
+#pragma UNROLL(1)
+    for (k = 0u; k < AC_CUTS; k++)
+        if (secs > ac_lens[k])
+            ac_section(snd->h + (ac_lens[k] - 1u) * AC_SEC, snd->cut[bank][k], &snd->cutGain[bank][k], 1u);
+    st->secs[bank] = secs;
 }
 
 /* The running sums of the words from..end - 1. 0 = they match a and b. */
@@ -469,28 +563,26 @@ static uint32_t ac_unpack(const unsigned int *ctx, volatile AcState *st, uint32_
         }
         ac_delays(AC_BANK(snd, bank)->d, w[7], ac_rates[st->hz[bank]].hz);
     } else {
-        volatile float *h = snd->fir[bank], *b2 = snd->brief[bank];
-        float fade = 1.0f;
+        volatile float *h = snd->h;
+        uint32_t n;
         if (got >= AC_CABHEAD && w[9] == AC_ZCAB) {     /* converted: ready to play */
             volatile const int16_t *s = AC_PTR(volatile const int16_t *, AC_BUF(ctx) + AC_CABHEAD);
             float scale = *AC_PTR(volatile const float *, &w[13]);
-            if (size != AC_CABHEAD + 2u * AC_FILE || ac_sums(w, 13u, size >> 2, w[11], w[12])) return AC_BAD;
+            n = w[20];                  /* bytes, whole sections */
+            if (n - 1u >= 2u * AC_MAX || (n & (2u * AC_SEC - 1u)) || size != AC_CABHEAD + n
+                || ac_sums(w, 13u, size >> 2, w[11], w[12])) return AC_BAD;
+            n >>= 1;
 #pragma UNROLL(1)
-            for (i = 0u; i < AC_FILE; i++) h[i] = (float)s[i] * scale;
+            for (i = 0u; i < n; i++) h[i] = (float)s[i] * scale;
         } else {
-            i = ac_original(AC_PTR(volatile const uint8_t *, AC_BUF(ctx)), got, size, h);
-            if (i != AC_LOADED) return i;
+            n = ac_original(AC_PTR(volatile const uint8_t *, AC_BUF(ctx)), got, size, h);
+            if (!n) return AC_BAD;
         }
-#pragma UNROLL(1)
-        for (i = 0u; i < AC_TAPS; i++) {
 #ifdef AC_PASS
-            h[i] = i ? 0.0f : 1.0f;
+#pragma UNROLL(1)
+        for (i = 0u; i < AC_MAX; i++) h[i] = i ? 0.0f : 1.0f;
 #endif
-            if (i < AC_SHORT) {
-                if (i >= AC_SHORT - AC_SHORT / 8u) fade -= 8.0f / (float)AC_SHORT;
-                b2[i] = h[i] * fade;
-            }
-        }
+        ac_cabinet(snd, st, bank, n);
     }
     return AC_LOADED;
 }
@@ -657,7 +749,7 @@ static uint32_t ac_step(const unsigned int *ctx, uint32_t col, uint32_t step)
 {
     float *params = AC_PTR(float *, ctx[1]);
     volatile AcState *st = ac_state(ctx);
-    uint32_t part = col - 2u, off = !(params[0] >= 0.5f);
+    uint32_t part = col == AC_COL_QUAL ? AC_QUAL : col - 2u, off = !(params[0] >= 0.5f);
     int32_t v = AC_PTR(AcReadKnob, ctx[31])(ctx[0], col + step);
 #ifndef AC_BENCH
     uint32_t old = AC_NOKNOB, was = 0u;
@@ -697,7 +789,7 @@ static uint32_t ac_step(const unsigned int *ctx, uint32_t col, uint32_t step)
     return ac_begin(ctx, st, part, v);
 }
 
-/* The edit handler of Amp, Cab and Qual (col 2, 3, 4). The file is read right
+/* The edit handler of Amp, Cab and Qual (col 2, 3, 8). The file is read right
  * from here, with none of the big functions above it on the stack: see zf_load. */
 #pragma FUNC_CANNOT_INLINE(ac_edit)
 #pragma CODE_SECTION(ac_edit, ".text")
@@ -706,6 +798,22 @@ void ac_edit(const unsigned int *ctx, unsigned int col)
     if (ac_step(ctx, col, 0u)) ac_done(ctx, ac_state(ctx), ac_read((ZfFile *)&ac_state(ctx)->file));
     if (ac_step(ctx, col, 1u)) ac_done(ctx, ac_state(ctx), ac_read((ZfFile *)&ac_state(ctx)->file));
 }
+
+#ifdef AC_PROBE
+/* c = the call's cycles. % as in cp_write, which clears the window. */
+#pragma FUNC_CANNOT_INLINE(ac_meter)
+#pragma CODE_SECTION(ac_meter, ".text")
+static void ac_meter(volatile AcState *st, uint32_t slot, uint32_t c)
+{
+    if (st->fw != 1u) return;           /* the meter's addresses are the G1on family's */
+    if (st->cp.n + 1u >= CP_WIN) {
+        st->load[0] = (((st->cp.sum + c) >> CP_WIN_SH) >> 4) * 3212u >> 16;
+        st->load[1] = ((c > st->cp.peak ? c : st->cp.peak) >> 4) * 3212u >> 16;
+    }
+    st->cp.slot = slot + 1u;
+    cp_endf(&st->cp, c, 5u);
+}
+#endif
 
 /* One step of a part's bank change; returns the fade's step per sample. */
 #pragma FUNC_ALWAYS_INLINE(ac_bank)
@@ -723,17 +831,40 @@ static inline float ac_bank(volatile AcState *st, volatile AcPart *p, uint32_t *
 
 #define AC_CLIP01(x)  (0.5f * (_fabsf(x) - _fabsf((x) - 1.0f) + 1.0f))
 
-/* The 8 samples of a call through the FIR: taps outside, 8 sums in registers. */
+/* The 8 samples of a call through n sections; the last one is `end`, its scale endGain.
+ * x[7 - i + t] = input i samples into the call, t back. A pass = 4 samples of the
+ * cabinet: 8 times two dot products of two. All tables double-word aligned. */
 #pragma FUNC_ALWAYS_INLINE(ac_fir)
-static inline void ac_fir(const float * restrict h, const float * restrict x, float * restrict y, int taps)
+static inline void ac_fir(const int16_t * restrict h, const float * restrict gain, const int16_t *end, float endGain,
+                          const int16_t * restrict x, float * restrict y, int n)
 {
     float y0 = 0.0f, y1 = 0.0f, y2 = 0.0f, y3 = 0.0f, y4 = 0.0f, y5 = 0.0f, y6 = 0.0f, y7 = 0.0f;
     int t;
-#pragma MUST_ITERATE(8, , 8)
-    for (t = 0; t < taps; t++) {        /* x[7 - i + t] = input i samples into the call, t back */
-        float c = h[t];
-        y7 += c * x[t];     y6 += c * x[t + 1]; y5 += c * x[t + 2]; y4 += c * x[t + 3];
-        y3 += c * x[t + 4]; y2 += c * x[t + 5]; y1 += c * x[t + 6]; y0 += c * x[t + 7];
+#pragma MUST_ITERATE(1)
+#pragma UNROLL(1)
+    for (; n > 0; n--) {
+        int s0 = 0, s1 = 0, s2 = 0, s3 = 0, s4 = 0, s5 = 0, s6 = 0, s7 = 0;
+        long long a = _amem8_const(x), b = _amem8_const(x + 4);
+        float c = *gain++;
+        if (n == 1) { h = end; c = endGain; }
+#pragma MUST_ITERATE(AC_SEC / 4, AC_SEC / 4)
+#pragma UNROLL(1)
+        for (t = 0; t < (int)AC_SEC / 4; t++) {
+            long long q = _amem8_const(h), d = _amem8_const(x + 8), ab, bd, p, r;
+            unsigned l = _loll(q), m = _hill(q);
+            h += 4;
+            x += 4;
+            ab = _itoll(_loll(b), _hill(a));
+            bd = _itoll(_loll(d), _hill(b));
+            p = _ddotpl2(a, l);  r = _ddotpl2(ab, m); s0 += (int)_loll(p) + (int)_loll(r); s1 += (int)_hill(p) + (int)_hill(r);
+            p = _ddotpl2(ab, l); r = _ddotpl2(b, m);  s2 += (int)_loll(p) + (int)_loll(r); s3 += (int)_hill(p) + (int)_hill(r);
+            p = _ddotpl2(b, l);  r = _ddotpl2(bd, m); s4 += (int)_loll(p) + (int)_loll(r); s5 += (int)_hill(p) + (int)_hill(r);
+            p = _ddotpl2(bd, l); r = _ddotpl2(d, m);  s6 += (int)_loll(p) + (int)_loll(r); s7 += (int)_hill(p) + (int)_hill(r);
+            a = b;
+            b = d;
+        }
+        y7 += c * (float)s0; y6 += c * (float)s1; y5 += c * (float)s2; y4 += c * (float)s3;
+        y3 += c * (float)s4; y2 += c * (float)s5; y1 += c * (float)s6; y0 += c * (float)s7;
     }
     y[0] = y0; y[1] = y1; y[2] = y2; y[3] = y3; y[4] = y4; y[5] = y5; y[6] = y6; y[7] = y7;
 }
@@ -872,6 +1003,80 @@ static inline uint32_t ac_net(volatile AcState *st, AcSound *snd, uint32_t bank,
     return 1u;
 }
 
+/* The filter of EQ knob k for x = dB * AC_EQ_DB (RBJ's formulas, minus 1). */
+#pragma FUNC_CANNOT_INLINE(ac_shape)
+#pragma CODE_SECTION(ac_shape, ".text")
+static void ac_shape(volatile AcEq *e, uint32_t k, float x)
+{
+    float c = ac_eqs[k][0], al = ac_eqs[k][1];
+    float q = 1.0f + x * (1.0f + x * (0.5f + x * (1.0f / 6.0f + x * (1.0f / 24.0f))));      /* e^x = A^(1/2) */
+    float r = 1.0f - x * (1.0f - x * (0.5f - x * (1.0f / 6.0f - x * (1.0f / 24.0f))));      /* e^-x */
+    float A = q * q, n0, n1, n2, a0, a1, a2, per;
+
+    r *= r;                             /* 1 / A */
+    if (k < AC_EQS - 1u) {              /* peak */
+        a0 = 1.0f + al * r;
+        a1 = -2.0f * c;
+        a2 = 1.0f - al * r;
+        n0 = al * (A - r);
+        n1 = 0.0f;
+        n2 = -n0;
+    } else {                            /* high shelf */
+        float p = A + 1.0f, m = A - 1.0f, b = 2.0f * q * al;
+        a0 = p - m * c + b;
+        a1 = 2.0f * (m - p * c);
+        a2 = p - m * c - b;
+        n0 = A * (p + m * c + b) - a0;
+        n1 = -2.0f * A * (m + p * c) - a1;
+        n2 = A * (p + m * c - b) - a2;
+    }
+    per = _rcpsp(a0);
+    per = per * (2.0f - a0 * per);
+    per = per * (2.0f - a0 * per);
+    e->n0 = n0 * per;
+    e->n1 = n1 * per;
+    e->n2 = n2 * per;
+    e->a1 = a1 * per;
+    e->a2 = a2 * per;
+}
+
+/* The 8 samples of a call through the three filters, in place. */
+#pragma FUNC_ALWAYS_INLINE(ac_eq)
+static inline void ac_eq(volatile AcEq *e, const float *knob, float *a)
+{
+    uint32_t k;
+    int i;
+#pragma UNROLL(1)
+    for (k = 0u; k < AC_EQS; k++, e++) {
+        float to = 0.0f, d, n0, n1, n2, a1, a2, s1, s2;
+#ifdef AC_PROBE
+        if (k == AC_EQS - 1u)           /* the others' knobs are the meter */
+#endif
+        {
+            int db = _spint(knob[k] * 100.0f) - AC_EQ_FLAT;
+            db = db < -AC_EQ_FLAT ? -AC_EQ_FLAT : db > AC_EQ_FLAT ? AC_EQ_FLAT : db;
+            to = (float)db * AC_EQ_DB;
+        }
+        d = to - e->at;
+        if (d != 0.0f) {
+            e->at = _fabsf(d) < 0.0005f ? to : e->at + 0.05f * d;
+            ac_shape(e, k, e->at);
+        }
+        n0 = e->n0; n1 = e->n1; n2 = e->n2; a1 = e->a1; a2 = e->a2;
+        s1 = e->s1; s2 = e->s2;
+#pragma UNROLL(1)
+        for (i = 0; i < 8; i++) {
+            float v = a[i], w = n0 * v + s1;
+            s1 = n1 * v - a1 * w + s2;
+            s2 = n2 * v - a2 * w;
+            ((volatile float *)a)[i] = v + w;
+        }
+        if (!(_fabsf(s1) + _fabsf(s2) < 1000.0f)) s1 = s2 = 0.0f;   /* a bad input must not stay */
+        e->s1 = s1;
+        e->s2 = s2;
+    }
+}
+
 void Fx_SFX_Vampire(unsigned int *ctx)
 {
     float *params = AC_PTR(float *, ctx[1]);
@@ -879,7 +1084,7 @@ void Fx_SFX_Vampire(unsigned int *ctx)
     volatile AcState *st;
     volatile AcPart *amp, *cab;
     AcSound *snd;
-    float a[8], y[8], fa, fc, sa, sc, in, out, mix, inTo, outTo, mixTo;
+    float a[8], y[8], fa, fc, sa, sc, gain, gainTo;
     uint32_t pos, chg, heard = 0u;
     int i;
 #ifdef AC_PROBE
@@ -909,15 +1114,15 @@ void Fx_SFX_Vampire(unsigned int *ctx)
     fa = amp->fade;
     fc = cab->fade;
 
-    in = st->in;
-    inTo = params[8];
-    inTo = inTo < 0.0f ? 0.0f : inTo > 2.0f ? 2.0f : inTo;
+    gain = st->gain;
+    gainTo = 2.0f * params[AC_P_GAIN];  /* knob / 50: 1 = unchanged */
+    gainTo = gainTo < 0.0f ? 0.0f : gainTo > 2.0f ? 2.0f : gainTo;
 #pragma UNROLL(1)
     for (i = 0; i < 8; i++) {
-        in += AC_SMOOTH * (inTo - in);
-        ((volatile float *)a)[i] = 0.5f * (fx[i] + fx[i + 8]) * in;
+        gain += AC_SMOOTH * (gainTo - gain);
+        ((volatile float *)a)[i] = 0.5f * (fx[i] + fx[i + 8]) * gain;
     }
-    st->in = in;
+    st->gain = gain;
 
     if (amp->cur != AC_OFF) heard = ac_net(st, snd, amp->cur, a, y);
     if (!heard) fa = 0.0f;
@@ -934,18 +1139,26 @@ void Fx_SFX_Vampire(unsigned int *ctx)
     pos = (st->pos - 8u) & (AC_RING - 1u);
     st->pos = pos;
     {
-        volatile float *x = snd->x;
+        volatile int16_t *x = snd->x;
 #pragma UNROLL(1)
-        for (i = 0; i < 8; i++) x[pos + 7 - i] = x[pos + AC_RING + 7 - i] = a[i];
-        if (pos == 0u) {                /* a window that starts at the end reads 7 past it */
-#pragma UNROLL(1)
-            for (i = 0; i < 8; i++) x[2u * AC_RING + i] = x[i];
-        }
+        for (i = 0; i < 8; i++)         /* _spack2 limits to 16 bit */
+            x[pos + 7 - i] = x[pos + AC_RING + 7 - i] = (int16_t)_spack2(0, _spint(a[i] * (32768.0f / AC_HEADROOM)));
     }
     if (cab->cur == AC_OFF) fc = 0.0f;
     else {
-        uint32_t brief = amp->cur != AC_OFF;
-        ac_fir(brief ? snd->brief[cab->cur] : snd->fir[cab->cur], snd->x + pos, y, brief ? (int)AC_SHORT : (int)AC_TAPS);
+        uint32_t bank = cab->cur, n = st->secs[bank], len = (uint32_t)_spint(params[AC_P_LEN] * 100.0f);
+        const int16_t *end;
+        float endGain;
+        if (len >= AC_LENS) len = AC_LENS - 1u;
+        if (n > ac_lens[len]) {         /* not with the longest IRLen */
+            n = ac_lens[len];
+            end = snd->cut[bank][len];
+            endGain = snd->cutGain[bank][len];
+        } else {
+            end = snd->ir[bank] + (n - 1u) * AC_SEC;
+            endGain = snd->gain[bank][n - 1u];
+        }
+        ac_fir(snd->ir[bank], snd->gain[bank], end, endGain, snd->x + pos, y, (int)n);
 #pragma UNROLL(1)
         for (i = 0; i < 8; i++) {
             fc += sc;
@@ -956,29 +1169,29 @@ void Fx_SFX_Vampire(unsigned int *ctx)
     cab->fade = fc;
 
     if (fa > 0.0f || fc > 0.0f) {       /* else dry */
-        float wet = fa > fc ? fa : fc;
-        out = st->out;
-        mix = st->mix;
-        outTo = params[9];              /* knob / 100: 1 = the files' level */
-        outTo = outTo < 0.0f ? 0.0f : outTo > 1.5f ? 1.5f : outTo;
-        mixTo = params[10];
-        mixTo = wet * (mixTo < 0.0f ? 0.0f : mixTo > 1.0f ? 1.0f : mixTo);
+        float level = st->level, wet = st->wet, wetTo = fa > fc ? fa : fc;
+        float levelTo = params[AC_P_LEVEL];     /* knob / 100: 1 = the files' level */
+        levelTo = levelTo < 0.0f ? 0.0f : levelTo > 1.5f ? 1.5f : levelTo;
+        ac_eq(st->eq, params + AC_P_EQ, a);
 #pragma UNROLL(1)
         for (i = 0; i < 8; i++) {
             float l = fx[i], r = fx[i + 8], v;
-            out += AC_SMOOTH * (outTo - out);
-            mix += AC_SMOOTH * (mixTo - mix);
-            v = a[i] * out;
-            ((volatile float *)fx)[i] = l + mix * (v - l);      /* volatile: no DINT / RINT */
-            ((volatile float *)fx)[i + 8] = r + mix * (v - r);
+            level += AC_SMOOTH * (levelTo - level);
+            wet += AC_SMOOTH * (wetTo - wet);
+            v = a[i] * level;
+            ((volatile float *)fx)[i] = l + wet * (v - l);      /* volatile: no DINT / RINT */
+            ((volatile float *)fx)[i + 8] = r + wet * (v - r);
         }
-        st->out = out;
-        st->mix = mix;
-    } else st->mix = 0.0f;
+        st->level = level;
+        st->wet = wet;
+    } else {
+        st->wet = 0.0f;
+#pragma UNROLL(1)
+        for (i = 0; i < (int)AC_EQS; i++) st->eq[i].s1 = st->eq[i].s2 = 0.0f;
+    }
 
 #ifdef AC_PROBE
-    st->cp.slot = ctx[0] + 1u;
-    cp_endf(&st->cp, TSCL - start, 8u);
+    ac_meter(st, ctx[0], TSCL - start);
 #endif
 #endif
 }
@@ -1021,3 +1234,50 @@ int GetString_AcQual(unsigned int v, char *s)
     _mem4(s) = _mem4_const(txt[ac_limit(v)]);
     return 3;
 }
+
+/* Reso, Mid, Pres: -12 .. 0 .. +12 dB. */
+int GetString_AcDb(unsigned int v, char *s)
+{
+    int db = (int)(v < 2u * AC_EQ_FLAT ? v : 2u * AC_EQ_FLAT) - AC_EQ_FLAT, i = 0;
+    if (db) s[i++] = db < 0 ? '-' : '+';
+    if (db < 0) db = -db;
+    if (db >= 10) { s[i++] = '1'; db -= 10; }
+    s[i++] = (char)('0' + db);
+    s[i] = 0;
+    return i;
+}
+
+/* IRLen: samples of the cabinet, at most. */
+int GetString_AcLen(unsigned int v, char *s)
+{
+    static const char txt[AC_LENS][8] = { "512", "1024", "1920", "3968" };
+    const char *t = txt[v < AC_LENS ? v : AC_LENS - 1u];
+    _mem4(s) = _mem4_const(t);
+    _mem4(s + 4) = _mem4_const(t + 4);
+    return v ? 4 : 3;
+}
+
+#ifdef AC_PROBE
+#pragma FUNC_CANNOT_INLINE(ac_percent)
+#pragma CODE_SECTION(ac_percent, ".text")
+static int ac_percent(uint32_t k, char *s)
+{
+    volatile const AcState *st = AC_PTR(volatile const AcState *, ac_ui);
+    uint32_t v = st && st->magic == AC_MAGIC && st->magic2 == AC_MAGIC ? st->load[k] : 0u, h = 0u, t = 0u;
+    int i = 0;
+    if (v > 999u) v = 999u;
+#pragma UNROLL(1)
+    while (v >= 100u) { v -= 100u; h++; }
+#pragma UNROLL(1)
+    while (v >= 10u) { v -= 10u; t++; }
+    if (h) s[i++] = (char)('0' + h);
+    if (h || t) s[i++] = (char)('0' + t);
+    s[i++] = (char)('0' + v);
+    s[i++] = '%';
+    s[i] = 0;
+    return i;
+}
+
+int GetString_AcMean(unsigned int v, char *s) { (void)v; return ac_percent(0u, s); }
+int GetString_AcWorst(unsigned int v, char *s) { (void)v; return ac_percent(1u, s); }
+#endif
