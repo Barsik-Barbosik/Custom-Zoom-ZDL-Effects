@@ -1,6 +1,6 @@
 # VAmpIRe — amp captures and cabinets from files
 
-**In development, version 0.03. No download yet.**
+**In development, version 0.04. No download yet.**
 
 ![Vampire's screen](../../docs/images/vampire.png)
 

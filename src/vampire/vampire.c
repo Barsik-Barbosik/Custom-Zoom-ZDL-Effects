@@ -43,6 +43,11 @@
  * is that of the sound in the file, IRLen only limits it. Where IRLen ends a longer
  * cabinet, a faded copy of the last section plays (`cut`): IRLen needs no loading.
  *
+ * 16 bits with room up to AC_HEADROOM are too coarse for quiet sounds (a robotic
+ * noise). So the cabinet's input is kept twice; the second copy is AC_FINER times
+ * finer and clips that much earlier. `clean` counts the samples since it clipped last:
+ * each section reads it unless it clipped in the part the section needs.
+ *
  * Each EQ filter adds its change to the sound (out = in + w): at 0 dB w is exactly 0.
  * They always run, so their load doesn't depend on the knobs.
  *
@@ -68,7 +73,7 @@
 #pragma CODE_SECTION(Fx_SFX_Vampire, ".audio")
 
 #define AC_PTR(t, w)  ((t)(uintptr_t)(w))
-#define AC_MAGIC      0x41434240u       /* change with the layout */
+#define AC_MAGIC      0x41434242u       /* change with the layout */
 #define AC_LEAD       16384u            /* stock delays read the arena's start first: leave it */
 #define AC_TAIL       384u
 #define AC_ROOM       40960u            /* file buffer; of a longer .wav only the start is read */
@@ -83,6 +88,8 @@
 #define AC_LEAST      1152u             /* samples of a longer file that must be in the buffer */
 #define AC_RING       4096u             /* power of 2, >= AC_MAX + 8 */
 #define AC_HEADROOM   4.0f              /* the cabinet's input clips above */
+#define AC_SCALES     2u                /* copies of the cabinet's input: coarse, fine */
+#define AC_FINER      64.0f
 #define AC_FADE       (1.0f / 128.0f)   /* bank change */
 #define AC_SMOOTH     0.004f
 #define AC_ID1        0x31464341u       /* "ACF1" */
@@ -157,12 +164,12 @@ typedef struct {                        /* a capture, double-word aligned */
 typedef struct {                        /* double-word aligned */
     int16_t ir[2][AC_MAX];              /* the banks' cabinets */
     int16_t cut[2][AC_CUTS][AC_SEC];    /* the last section for each IRLen that ends them, faded out */
-    int16_t x[2u * AC_RING];            /* the cabinet's input, newest first, written twice */
+    int16_t x[AC_SCALES][2u * AC_RING]; /* the cabinet's input, newest first, written twice. 32 KB: as good as 16 KB +
+                                         * a 16 KB gap for the L2 cache, where the distance to the capture counts
+                                         * (B1Xon, 44k: mean load 80 % instead of 94 %) */
     float gain[2][AC_SECS];             /* the sections' scales */
     float cutGain[2][AC_CUTS];
     float h[AC_MAX];                    /* the cabinet while it loads */
-    double gap[2048];                   /* unused: 16 KB further on the capture shares fewer places of the L2 cache
-                                         * with the cabinet (B1Xon, 44k: mean load 80 % instead of 94 %) */
     AcAmp live;                         /* the capture that plays, a copy of its bank */
     AcAmp amp0;                         /* bank 0 */
     A2Net net;
@@ -188,6 +195,7 @@ typedef struct {
     AcPart   part[2];
     uint32_t hold;                      /* handler at work: no bank change */
     uint32_t pos;                       /* newest sample in x */
+    uint32_t clean;                     /* samples since the fine copy clipped, AC_RING at most */
     uint32_t clear, warm;               /* network: floats cleared, samples run */
     uint32_t rate;                      /* the network's, AC_22K .. */
     uint32_t hz[2];                     /* the banks' rates */
@@ -239,7 +247,7 @@ static void ac_setup(const unsigned int *ctx, volatile AcState *st)
 
     st->magic = 0u;
 #pragma UNROLL(1)
-    for (i = 0u; i < AC_RING; i++) x[i] = 0u;
+    for (i = 0u; i < AC_SCALES * AC_RING; i++) x[i] = 0u;
 #pragma UNROLL(1)
     for (i = 0u; i < sizeof(AcState) / 4u; i++) AC_PTR(volatile uint32_t *, st)[i] = 0u;
     st->part[AC_AMP].cur = st->part[AC_AMP].want = AC_OFF;
@@ -833,20 +841,33 @@ static inline float ac_bank(volatile AcState *st, volatile AcPart *p, uint32_t *
 
 /* The 8 samples of a call through n sections; the last one is `end`, its scale endGain.
  * x[7 - i + t] = input i samples into the call, t back. A pass = 4 samples of the
- * cabinet: 8 times two dot products of two. All tables double-word aligned. */
+ * cabinet: 8 times two dot products of two. All tables double-word aligned.
+ * x = the coarse copy of the input, clean = AcState's. */
 #pragma FUNC_ALWAYS_INLINE(ac_fir)
 static inline void ac_fir(const int16_t * restrict h, const float * restrict gain, const int16_t *end, float endGain,
-                          const int16_t * restrict x, float * restrict y, int n)
+                          const int16_t * restrict x, uint32_t clean, float * restrict y, int n)
 {
     float y0 = 0.0f, y1 = 0.0f, y2 = 0.0f, y3 = 0.0f, y4 = 0.0f, y5 = 0.0f, y6 = 0.0f, y7 = 0.0f;
+    float scale = 1.0f / AC_FINER;
+    uint32_t need = 8u;
     int t;
+    x += 2u * AC_RING;                  /* the fine copy */
 #pragma MUST_ITERATE(1)
 #pragma UNROLL(1)
     for (; n > 0; n--) {
         int s0 = 0, s1 = 0, s2 = 0, s3 = 0, s4 = 0, s5 = 0, s6 = 0, s7 = 0;
-        long long a = _amem8_const(x), b = _amem8_const(x + 4);
+        long long a, b;
         float c = *gain++;
         if (n == 1) { h = end; c = endGain; }
+        need += AC_SEC;
+        if (clean < need) {             /* from here on the coarse one */
+            clean = 0xFFFFFFFFu;
+            x -= 2u * AC_RING;
+            scale = 1.0f;
+        }
+        c *= scale;
+        a = _amem8_const(x);
+        b = _amem8_const(x + 4);
 #pragma MUST_ITERATE(AC_SEC / 4, AC_SEC / 4)
 #pragma UNROLL(1)
         for (t = 0; t < (int)AC_SEC / 4; t++) {
@@ -1139,10 +1160,21 @@ void Fx_SFX_Vampire(unsigned int *ctx)
     pos = (st->pos - 8u) & (AC_RING - 1u);
     st->pos = pos;
     {
-        volatile int16_t *x = snd->x;
+        volatile int16_t *x = &snd->x[0][pos + 7u];
+        float top = 0.0f;
+        uint32_t n = st->clean + 8u;
 #pragma UNROLL(1)
-        for (i = 0; i < 8; i++)         /* _spack2 limits to 16 bit */
-            x[pos + 7 - i] = x[pos + AC_RING + 7 - i] = (int16_t)_spack2(0, _spint(a[i] * (32768.0f / AC_HEADROOM)));
+        for (i = 0; i < 8; i++) {       /* _spack2 limits to 16 bit */
+            float v = a[i] * (32768.0f / AC_HEADROOM), w = _fabsf(v);
+            int16_t c = (int16_t)_spack2(0, _spint(v)), f = (int16_t)_spack2(0, _spint(v * AC_FINER));
+            x[0] = c;
+            x[AC_RING] = c;
+            x[2u * AC_RING] = f;
+            x[3u * AC_RING] = f;
+            x--;
+            if (w > top) top = w;
+        }
+        st->clean = !(top < 32767.0f / AC_FINER) ? 0u : n < AC_RING ? n : AC_RING;
     }
     if (cab->cur == AC_OFF) fc = 0.0f;
     else {
@@ -1158,7 +1190,7 @@ void Fx_SFX_Vampire(unsigned int *ctx)
             end = snd->ir[bank] + (n - 1u) * AC_SEC;
             endGain = snd->gain[bank][n - 1u];
         }
-        ac_fir(snd->ir[bank], snd->gain[bank], end, endGain, snd->x + pos, y, (int)n);
+        ac_fir(snd->ir[bank], snd->gain[bank], end, endGain, &snd->x[0][pos], st->clean, y, (int)n);
 #pragma UNROLL(1)
         for (i = 0; i < 8; i++) {
             fc += sc;

@@ -105,7 +105,7 @@ def main() -> None:
         params=params_from_manifest(params),
         obj_path=obj,
         output_path=out,
-        fxid_version=b"0.03",
+        fxid_version=b"0.04",
         flags_byte=1,
         screen_image=make_screen(),
         knob_positions=[(i + 2, x, y) for i, (x, y) in enumerate(KNOB_SLOTS)],

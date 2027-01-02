@@ -407,6 +407,11 @@ The cycles are from the emulator bench (`c6xzdl`, whole effect, per 8-sample cal
   instead of 2 with floats. The loop takes 5 cycles for 4 taps x 8 samples. No `DINT` / `RINT`.
 - **Sections of 128 taps, each with its own scale.** The quiet end keeps its precision, and with the sum of a
   section's values limited, its 32-bit sums can't overflow. Error 77-80 dB below a loud signal.
+- **16 bits are too coarse for quiet input.** With room up to 4.0 a step is -78 dBFS: quiet notes and the end of
+  fading ones got a robotic noise, although loud test signals looked perfect. Fix: write the input twice, the
+  second copy 64 times finer (it clips earlier), and let each section read the fine copy unless it clipped in its
+  part. The filter still runs once (+80 cycles alone, +220 to +580 beside the capture); error at a -70 dBFS tone 83
+  instead of 18 dB below it. Three copies cost more and sounded no better. Test with quiet and fading sounds too.
 - **Double-word alignment is your job.** `_amem8` on a table at a wrong address gives no error, it reads
   shifted samples: two of each 128 were wrong. Check the places at compile time (`offsetof(...) & 7`).
 - **Large tables can push each other out of the L2 cache.** An address fits only in a few places of it. Beside the
